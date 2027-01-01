@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { requireOwnerAccess } from "./access";
 import { toNoteRecord, type NoteRow, type WorkerEnvironment } from "./types";
+import { ensureFolderPath, rebuildVaultIndexes } from "./indexing";
 
 type NoteInput = {
   id?: string;
@@ -85,6 +86,13 @@ notes.post("/", async (context) => {
   const saved = await getNote(database, id);
   if (!saved) return context.json({ error: "NOTE_NOT_CREATED" }, 500);
 
+  try {
+    await ensureFolderPath(database, saved.folder_path);
+    await rebuildVaultIndexes(database);
+  } catch (error) {
+    console.error("New note index refresh failed", error);
+  }
+
   return context.json({ note: toNoteRecord(saved) }, 201);
 });
 
@@ -145,6 +153,12 @@ notes.put("/:id", async (context) => {
 
   const saved = await getNote(database, id);
   if (!saved) return context.json({ error: "NOTE_NOT_FOUND" }, 404);
+  try {
+    await ensureFolderPath(database, saved.folder_path);
+    await rebuildVaultIndexes(database);
+  } catch (error) {
+    console.error("Updated note index refresh failed", error);
+  }
   return context.json({ note: toNoteRecord(saved) });
 });
 
@@ -159,6 +173,7 @@ notes.delete("/:id", async (context) => {
     .run();
 
   if (result.meta.changes !== 1) return context.json({ error: "NOTE_NOT_FOUND" }, 404);
+  try { await rebuildVaultIndexes(database); } catch (error) { console.error("Deleted note index refresh failed", error); }
   return context.json({ ok: true, id });
 });
 
