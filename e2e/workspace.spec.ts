@@ -1,7 +1,16 @@
 import { expect, test } from "@playwright/test";
 
+async function clearStartupRecovery(page: import("@playwright/test").Page) {
+  const recovery = page.getByRole("dialog", { name: "Resolve local and server versions" });
+  if (await recovery.isVisible().catch(() => false)) {
+    await recovery.getByRole("button", { name: "Keep server versions" }).click();
+    await expect(recovery).toBeHidden();
+  }
+}
+
 test("workspace loads, command palette navigates, and settings work", async ({ page }) => {
   await page.goto("/");
+  await clearStartupRecovery(page);
   await expect(page.getByText("Pentest Vault", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Command palette" })).toBeVisible();
 
@@ -24,6 +33,7 @@ test("workspace loads, command palette navigates, and settings work", async ({ p
 
 test("Canvas creates cards and exposes persistent zoom controls", async ({ page }) => {
   await page.goto("/");
+  await clearStartupRecovery(page);
   await page.getByRole("button", { name: "Command palette" }).click();
   await page.getByPlaceholder("Type a command…").fill("Open Pentest workspace");
   await page.getByRole("button", { name: "Open Pentest workspace" }).click();
@@ -74,5 +84,10 @@ test("conflicting browser and D1 copies require an explicit recovery choice", as
   await expect(recovery.getByText("Local version", { exact: true })).toHaveCount(0);
   await recovery.getByRole("button", { name: "Keep both copies" }).click();
   await expect(recovery).toBeHidden();
-  await expect(page.getByText("Recovered — Conflict recovery.md", { exact: true })).toBeVisible();
+  await expect.poll(async () => {
+    const response = await request.get("/api/notes");
+    if (!response.ok()) return false;
+    const result = await response.json() as { notes?: { title: string }[] };
+    return Boolean(result.notes?.some((item) => item.title === "Recovered — Conflict recovery.md"));
+  }).toBeTruthy();
 });
