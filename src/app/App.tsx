@@ -846,13 +846,24 @@ export default function App() {
           const differs = !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
           if (!differs) continue;
           if (choice === "both" && remoteNote) {
-            const recovered: NoteDocument = {
-              ...localNote,
-              id: `recovered-${crypto.randomUUID()}`,
-              title: `Recovered — ${localNote.title.replace(/^Recovered — /, "")}`,
-              updatedAt: new Date().toISOString(),
-            };
-            await createRemoteNote(recovered);
+            const digest = await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(`${localNote.id}\\0${noteSignature(localNote)}`),
+            );
+            const recoverySuffix = Array.from(new Uint8Array(digest).slice(0, 16))
+              .map((byte) => byte.toString(16).padStart(2, "0"))
+              .join("");
+            const recoveredId = `recovered-${recoverySuffix}`;
+            if (!remoteById.has(recoveredId)) {
+              const recovered: NoteDocument = {
+                ...localNote,
+                id: recoveredId,
+                title: `Recovered — ${localNote.title.replace(/^Recovered — /, "")}`,
+                updatedAt: new Date().toISOString(),
+              };
+              await createRemoteNote(recovered);
+              remoteById.set(recoveredId, recovered as PersistedNote);
+            }
           } else if (remoteNote) {
             await updateRemoteNote(localNote, remoteNote.revision);
           } else {
