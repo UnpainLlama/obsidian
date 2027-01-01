@@ -152,7 +152,7 @@ folders.patch("/", async (context) => {
   }
 
   const bindingCount = (newParent ? newParent.split("/").length * 5 : 0) + 4 + 6 + subtree.length * 5;
-  const statementCount = statements.length + subtree.length;
+  const statementCount = statements.length;
   if (bindingCount > 4500 || statementCount > 2000) {
     return context.json({
       error: "FOLDER_MOVE_TOO_LARGE",
