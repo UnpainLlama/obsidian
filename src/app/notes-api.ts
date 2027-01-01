@@ -135,6 +135,16 @@ export async function deleteNote(id: string): Promise<void> {
   await request<{ ok: true }>(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export async function listTrashNotes(): Promise<PersistedNote[]> {
+  const result = await request<NoteListResponse>("/api/notes/trash");
+  return result.notes;
+}
+
+export async function restoreTrashNote(id: string): Promise<PersistedNote> {
+  const result = await request<NoteResponse>(`/api/notes/${encodeURIComponent(id)}/restore`, { method: "POST" });
+  return result.note;
+}
+
 export async function listFolders(): Promise<VaultFolder[]> {
   const result = await request<{ folders: VaultFolder[] }>("/api/vault/folders");
   return result.folders;
