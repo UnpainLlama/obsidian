@@ -18,7 +18,8 @@
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
     "test:smoke": "node scripts/smoke-d1.mjs",
-    "r2:create": "wrangler r2 bucket create obsidian-evidence"
+    "r2:create": "wrangler r2 bucket create obsidian-evidence",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "6.5.3",
@@ -36,7 +37,8 @@
     "@vitejs/plugin-react": "5.1.1",
     "typescript": "5.9.3",
     "vite": "^7.0.0",
-    "wrangler": "4.177.0"
+    "wrangler": "4.177.0",
+    "@playwright/test": "1.66.1"
   },
   "overrides": {
     "sharp": "0.35.6",
