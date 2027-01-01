@@ -14,13 +14,13 @@ child.stderr.on("data", (chunk) => { childOutput += chunk.toString(); });
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function waitForWorker() {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
+async function fetchWithTimeout(url, init = {}, timeoutMs = 5000) {\n  return fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });\n}\n\nasync function waitForWorker() {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
     if (child.exitCode !== null) {
       throw new Error(`Wrangler exited before becoming ready.\n${childOutput}`);
     }
     try {
-      const response = await fetch(`${origin}/api/health`);
+      const response = await fetchWithTimeout(`${origin}/api/health`, {}, 1500);
       if (response.ok) {
         const health = await response.json();
         if (health.persistence !== "d1-configured") {
@@ -54,7 +54,7 @@ async function run() {
     content: "# First revision\n\nCreated by the CI smoke test.\n",
   };
 
-  const createdResponse = await fetch(`${origin}/api/notes`, {
+  const createdResponse = await fetchWithTimeout(`${origin}/api/notes`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(initial),
@@ -63,12 +63,12 @@ async function run() {
   const created = (await createdResponse.json()).note;
   if (created.revision !== 1 || created.id !== id) throw new Error("Created note has unexpected revision metadata.");
 
-  const readResponse = await fetch(`${origin}/api/notes/${id}`);
+  const readResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`);
   await expectStatus(readResponse, 200, "Read note");
   const read = (await readResponse.json()).note;
   if (read.content !== initial.content) throw new Error("Read note content did not match the created content.");
 
-  const updatedResponse = await fetch(`${origin}/api/notes/${id}`, {
+  const updatedResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -81,24 +81,24 @@ async function run() {
   const updated = (await updatedResponse.json()).note;
   if (updated.revision !== 2) throw new Error("Updated note revision did not increment to 2.");
 
-  const staleResponse = await fetch(`${origin}/api/notes/${id}`, {
+  const staleResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...initial, expectedRevision: 1 }),
   });
   await expectStatus(staleResponse, 409, "Reject stale update");
 
-  const revisionsResponse = await fetch(`${origin}/api/notes/${id}/revisions`);
+  const revisionsResponse = await fetchWithTimeout(`${origin}/api/notes/${id}/revisions`);
   await expectStatus(revisionsResponse, 200, "Read note revisions");
   const revisions = (await revisionsResponse.json()).revisions;
   if (revisions.length !== 1 || revisions[0].revision !== 1) {
     throw new Error("Expected the first revision snapshot to be present.");
   }
 
-  const deleteResponse = await fetch(`${origin}/api/notes/${id}`, { method: "DELETE" });
+  const deleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, { method: "DELETE" });
   await expectStatus(deleteResponse, 200, "Soft-delete note");
 
-  const afterDeleteResponse = await fetch(`${origin}/api/notes/${id}`);
+  const afterDeleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`);
   await expectStatus(afterDeleteResponse, 404, "Hide soft-deleted note");
 
   console.log("D1 API smoke test passed: create, read, update, conflict, revision history, and soft delete.");
