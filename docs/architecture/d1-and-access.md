@@ -19,7 +19,7 @@ There are deliberately no user, organization, membership, team, or tenant tables
 ## Local D1 setup
 
 1. Copy `.dev.vars.example` to `.dev.vars`.
-2. Install dependencies with `npm install`.
+2. Install the locked dependencies with `npm ci`.
 3. Apply the migration to Wrangler's local D1 database:
 
 ```sh
@@ -116,7 +116,7 @@ Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not co
 - `GET /api/pentest/reports/:engagementId/markdown`: engagement report
 - `GET /api/pentest/export?format=json|csv`: structured workspace export
 
-Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. The client retains its unsaved local version rather than silently overwriting either copy.
+Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. When startup finds local and D1 copies that differ, the app stores recovery snapshots, pauses automatic sync and asks the owner to keep local versions, keep server versions, or keep both as recovered notes. The snapshots are only cleared after the selected recovery completes successfully.
 
 ## Browser behavior
 
@@ -129,15 +129,17 @@ The UI starts with a local cache so the editor can render immediately. After the
 
 Write operations rebuild the derived search, tag, and wiki-link indexes. Evidence is created in the right-hand Evidence panel: optionally create an engagement, create a finding linked to the current note, select that finding, then attach a file. Each upload creates an evidence record and stores the bytes in R2 while D1 retains the metadata and integrity digest. Markdown hashtags such as `#recon` are normalized for filtering. Wiki links use `[[Note title]]` or `[[Folder/Note title]]`; links are resolved when the target exists and retained as unresolved relationships until it does. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
 
-The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
+The browser cache is not a security boundary and is not end-to-end encrypted. It is a recovery aid, not a second authoritative backup. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
 
 ## Automated smoke test
 
-The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker with local D1 and R2 bindings. The smoke test verifies note CRUD, nested folders, FTS5 search, tags, wiki links, backlinks, graph edges, revision snapshots, stale-revision rejection, engagement and finding creation, evidence metadata, R2 upload/download, SHA-256 integrity, safe download headers, object deletion, structured pentest records, Canvas persistence, Bases views, report generation, JSON/CSV export and empty-folder cleanup:
+The CI workflow installs the committed lockfile with `npm ci`, runs `npm audit --audit-level=high`, applies local D1 migrations, typechecks and builds the app, then starts a local Wrangler Worker with local D1 and R2 bindings. The API smoke test verifies note CRUD, nested folders, FTS5 search, tags, wiki links, backlinks, graph edges, revision snapshots, stale-revision rejection, engagement and finding creation, evidence metadata, R2 upload/download, SHA-256 integrity, safe download headers, object deletion, structured pentest records, Canvas viewport persistence/validation, Bases views, report generation, JSON/CSV export and empty-folder cleanup. Chromium Playwright tests exercise workspace navigation, Settings, Canvas card creation/zoom and sync-conflict recovery:
 
 ```sh
 cp .dev.vars.example .dev.vars
 npm run test:smoke
+npx playwright install chromium
+npm run test:e2e
 ```
 
 ## Structured pentest workspace (migration 0004)
