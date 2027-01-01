@@ -23,18 +23,18 @@ folders.use("*", async (context, next) => {
 });
 
 function normalizePath(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const parts = value.replace(/\\/g, "/").split("/").map((part) => part.trim()).filter(Boolean);
-  if (parts.length === 0 || parts.length > 20) return null;
+  if (typeof value !== "string" || value.length > 500) return null;
+  const normalizedInput = value.replaceAll("\\\\", "/").replace(/^\\/+|\\/+$/g, "");
+  const parts = normalizedInput.split("/").map((part) => part.trim());
+  if (!normalizedInput || parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
   if (parts.some((part) =>
-    part === "." || part === ".." || part.length > 120 || /[%_]/.test(part) ||
+    part === "." || part === ".." || part.length > 120 ||
     part.split("").some((character) => {
       const code = character.charCodeAt(0);
       return code < 32 || code === 127;
     })
   )) return null;
-  const path = parts.join("/");
-  return path.length <= 500 ? path : null;
+  return parts.join("/");
 }
 
 function folderStatements(database: D1Database, path: string, now: string): D1PreparedStatement[] {
