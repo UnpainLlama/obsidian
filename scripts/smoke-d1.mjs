@@ -90,6 +90,22 @@ async function run() {
   await waitForWorker();
   console.log("Local Worker is ready and D1 is bound.");
 
+  const crossOriginMutation = await fetchWithTimeout(origin + "/api/notes", {
+    method: "POST", headers: { "Content-Type": "application/json", "Origin": "https://attacker.example" },
+    body: JSON.stringify({ title: "Blocked CSRF.md", folderPath: "CI", content: "must not persist" }),
+  });
+  await expectStatus(crossOriginMutation, 403, "Reject cross-origin mutation");
+  const unsupportedMedia = await fetchWithTimeout(origin + "/api/notes", {
+    method: "POST", headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ title: "Unsupported type.md", folderPath: "CI", content: "must not persist" }),
+  });
+  await expectStatus(unsupportedMedia, 415, "Reject mutation with unsupported content type");
+  const invalidFolder = await fetchWithTimeout(origin + "/api/notes", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "Invalid folder.md", folderPath: "Research/../Admin", content: "invalid path" }),
+  });
+  await expectStatus(invalidFolder, 400, "Reject dot-segment folder path");
+
   const id = `ci-smoke-${randomUUID()}`;
   const targetId = `ci-target-${randomUUID()}`;
   const folderResponse = await fetchWithTimeout(`${origin}/api/vault/folders`, {
@@ -213,6 +229,14 @@ async function run() {
     throw new Error("Expected the first revision snapshot to be present.");
   }
   console.log("Revision history check passed.");
+  const restoreRevisionResponse = await fetchWithTimeout(`${origin}/api/notes/${id}/revisions/2/restore`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  });
+  await expectStatus(restoreRevisionResponse, 200, "Restore previous note revision");
+  const revisionRestored = (await restoreRevisionResponse.json()).note;
+  if (revisionRestored.content !== initial.content || revisionRestored.revision !== 4) {
+    throw new Error("Revision restore did not restore the selected content or increment the revision.");
+  }
 
   const deleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, { method: "DELETE" });
   await expectStatus(deleteResponse, 200, "Soft-delete source note");
@@ -222,6 +246,9 @@ async function run() {
 
   const afterDeleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`);
   await expectStatus(afterDeleteResponse, 404, "Hide soft-deleted note");
+  const trashListResponse = await fetchWithTimeout(`${origin}/api/notes/trash`);
+  await expectStatus(trashListResponse, 200, "List deleted notes");
+  if (!(await trashListResponse.json()).notes.some((note) => note.id === id)) throw new Error("Trash did not include the soft-deleted note.");
 
   const deleteFolder = await fetchWithTimeout(`${origin}/api/vault/folders?path=${encodeURIComponent("Research/Wireless")}`, { method: "DELETE" });
   await expectStatus(deleteFolder, 200, "Delete empty folder");
@@ -231,6 +258,24 @@ async function run() {
   await expectStatus(deleteParent, 200, "Delete empty parent folder");
 
   console.log("Soft-delete and empty-folder removal checks passed.");
+
+  const trashNoteId = `ci-trash-${randomUUID()}`;
+  const trashNoteCreate = await fetchWithTimeout(origin + "/api/notes", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: trashNoteId, title: "Trash restore fixture.md", folderPath: "CI / Trash", content: "first version" }),
+  });
+  await expectStatus(trashNoteCreate, 201, "Create Trash restore fixture");
+  const trashNoteDelete = await fetchWithTimeout(origin + "/api/notes/" + trashNoteId, { method: "DELETE" });
+  await expectStatus(trashNoteDelete, 200, "Move fixture into Trash");
+  const trashNoteRestore = await fetchWithTimeout(origin + "/api/notes/" + trashNoteId + "/restore", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+  });
+  await expectStatus(trashNoteRestore, 200, "Restore note from Trash");
+  const trashNoteRead = await fetchWithTimeout(origin + "/api/notes/" + trashNoteId);
+  await expectStatus(trashNoteRead, 200, "Read restored Trash note");
+  if ((await trashNoteRead.json()).note.content !== "first version") throw new Error("Trash restore did not preserve note content.");
+  const trashCleanup = await fetchWithTimeout(origin + "/api/notes/" + trashNoteId, { method: "DELETE" });
+  await expectStatus(trashCleanup, 200, "Clean up Trash fixture");
 
   const evidenceNoteId = `ci-evidence-note-${randomUUID()}`;
   const evidenceNote = {
@@ -356,7 +401,7 @@ async function run() {
 
   const assetCreate = await fetchWithTimeout(origin + "/api/pentest/assets", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ engagementId: engagement.id, kind: "hostname", identifier: "app.example.test", scopeStatus: "in_scope", criticality: "high", description: "Disposable CI inventory fixture." }),
+    body: JSON.stringify({ engagementId: engagement.id, kind: "hostname", identifier: "app.example.test", scopeStatus: "in_scope", criticality: "high", description: '=HYPERLINK("https://evil.example")' }),
   });
   await expectStatus(assetCreate, 201, "Create scoped asset");
   const pentestAsset = (await assetCreate.json()).asset;
@@ -370,6 +415,15 @@ async function run() {
   if (!(await findingsWithAsset.json()).findings.some((item) => item.id === finding.id && item.assetIds.includes(pentestAsset.id))) throw new Error("Finding-to-asset relationship was not persisted.");
   const assetPatch = await fetchWithTimeout(origin + "/api/pentest/assets/" + pentestAsset.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scopeStatus: "needs_review" }) });
   await expectStatus(assetPatch, 200, "Update asset scope");
+
+  const secondEngagementResponse = await fetchWithTimeout(origin + "/api/evidence/engagements", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "CI Other Scope", scopeSummary: "Independent disposable fixture.", status: "active" }) });
+  await expectStatus(secondEngagementResponse, 201, "Create second engagement");
+  const secondEngagement = (await secondEngagementResponse.json()).engagement;
+  const secondAssetResponse = await fetchWithTimeout(origin + "/api/pentest/assets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: secondEngagement.id, kind: "hostname", identifier: "other.example.test", scopeStatus: "in_scope" }) });
+  await expectStatus(secondAssetResponse, 201, "Create asset in second engagement");
+  const secondAsset = (await secondAssetResponse.json()).asset;
+  const mismatchedObservation = await fetchWithTimeout(origin + "/api/pentest/observations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: secondAsset.id, title: "Cross-scope observation", details: "Must be rejected.", observationType: "recon" }) });
+  await expectStatus(mismatchedObservation, 400, "Reject cross-engagement observation asset");
 
   const observationCreate = await fetchWithTimeout(origin + "/api/pentest/observations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: pentestAsset.id, title: "Observed service banner", details: "Disposable CI observation.", observationType: "recon" }) });
   await expectStatus(observationCreate, 201, "Create observation");
@@ -386,6 +440,8 @@ async function run() {
   const testCaseCreate = await fetchWithTimeout(origin + "/api/pentest/test-cases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "CI access-control check", category: "api", objective: "Verify authorization boundaries.", procedure: "Exercise an isolated fixture.", expectedResult: "Unauthorized access is rejected.", safetyNotes: "Run only against the disposable CI fixture." }) });
   await expectStatus(testCaseCreate, 201, "Create reusable test case");
   const testCase = (await testCaseCreate.json()).testCase;
+  const mismatchedTestRun = await fetchWithTimeout(origin + "/api/pentest/test-cases/" + testCase.id + "/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: secondAsset.id, status: "passed", notes: "Must be rejected." }) });
+  await expectStatus(mismatchedTestRun, 400, "Reject cross-engagement test run asset");
   const testRun = await fetchWithTimeout(origin + "/api/pentest/test-cases/" + testCase.id + "/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: pentestAsset.id, status: "passed", notes: "CI smoke run." }) });
   await expectStatus(testRun, 201, "Record test-case run");
   const runHistoryResponse = await fetchWithTimeout(origin + "/api/pentest/test-case-runs?engagementId=" + encodeURIComponent(engagement.id));
@@ -419,7 +475,9 @@ async function run() {
   if (!exported.assets.some((item) => item.id === pentestAsset.id) || !exported.findings.some((item) => item.id === finding.id)) throw new Error("Engagement JSON export omitted records.");
   const exportCsv = await fetchWithTimeout(origin + "/api/pentest/export?format=csv&engagementId=" + encodeURIComponent(engagement.id));
   await expectStatus(exportCsv, 200, "Export engagement CSV");
-  if (!(await exportCsv.text()).includes("app.example.test")) throw new Error("CSV export omitted the asset record.");
+  const csvText = await exportCsv.text();
+  if (!csvText.includes("app.example.test")) throw new Error("CSV export omitted the asset record.");
+  if (!csvText.includes("'=HYPERLINK")) throw new Error("CSV export did not neutralize a formula-like value.");
 
   const assetDelete = await fetchWithTimeout(origin + "/api/pentest/assets/" + pentestAsset.id, { method: "DELETE" });
   await expectStatus(assetDelete, 200, "Delete inventory fixture");
@@ -429,7 +487,7 @@ async function run() {
   const vaultBackupResponse = await fetchWithTimeout(origin + "/api/vault/export");
   await expectStatus(vaultBackupResponse, 200, "Export full vault backup");
   const vaultBackup = await vaultBackupResponse.json();
-  if (vaultBackup.format !== "pentest-vault-backup" || vaultBackup.schemaVersion !== 1 || vaultBackup.evidenceBinaryFilesIncluded !== false || !Array.isArray(vaultBackup.data.notes)) {
+  if (vaultBackup.format !== "pentest-vault-backup" || vaultBackup.schemaVersion !== 1 || vaultBackup.evidenceBinaryFilesIncluded !== false || vaultBackup.evidenceAttachmentMetadataIncluded !== true || !Array.isArray(vaultBackup.data.notes) || !Array.isArray(vaultBackup.data.attachments)) {
     throw new Error("Vault backup format or evidence-binary safety declaration was invalid.");
   }
   const restoreNow = new Date().toISOString();
@@ -440,10 +498,19 @@ async function run() {
   });
   await expectStatus(importBackupResponse, 200, "Import additive vault backup");
   const importResult = await importBackupResponse.json();
-  if (importResult.strategy !== "additive-no-overwrite" || importResult.imported.notes < 1) throw new Error("Vault restore did not add the new note.");
+  if (importResult.strategy !== "atomic-additive-no-overwrite" || importResult.imported.notes < 1 || importResult.indexesRebuilt !== true) throw new Error("Vault restore did not add the new note atomically and rebuild indexes.");
   const restoredNoteResponse = await fetchWithTimeout(origin + "/api/notes/" + restoreNote.id);
   await expectStatus(restoredNoteResponse, 200, "Read restored note");
   if ((await restoredNoteResponse.json()).note.title !== restoreNote.title) throw new Error("Restored note content did not match the backup.");
+  const atomicNote = { id: "ci-atomic-" + randomUUID(), title: "Must roll back.md", folder_path: "CI / Atomic", content: "rollback fixture", revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: null };
+  const brokenAttachment = { id: "ci-attachment-" + randomUUID(), evidence_id: "missing-evidence-row", original_filename: "orphan.txt", content_type: "text/plain", size_bytes: 1, sha256: "0".repeat(64), object_key: "evidence/zz/ci-orphan/orphan.txt", created_at: restoreNow, deleted_at: null };
+  const atomicFailure = await fetchWithTimeout(origin + "/api/vault/import", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, atomicNote], attachments: [...vaultBackup.data.attachments, brokenAttachment] } }),
+  });
+  await expectStatus(atomicFailure, 400, "Roll back invalid atomic vault restore");
+  const shouldNotExist = await fetchWithTimeout(origin + "/api/notes/" + atomicNote.id);
+  await expectStatus(shouldNotExist, 404, "Verify failed restore left no partial records");
   const repeatedImport = await fetchWithTimeout(origin + "/api/vault/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, restoreNote] } }) });
   await expectStatus(repeatedImport, 200, "Repeat additive vault import");
   if ((await repeatedImport.json()).imported.notes !== 0) throw new Error("Repeated import overwrote or duplicated an existing note ID.");
