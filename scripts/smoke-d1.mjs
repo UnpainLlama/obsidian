@@ -89,6 +89,12 @@ async function expectStatus(response, expected, label) {
 async function run() {
   await waitForWorker();
   console.log("Local Worker is ready and D1 is bound.");
+  const shellResponse = await fetchWithTimeout(origin + "/");
+  await expectStatus(shellResponse, 200, "Serve static application shell");
+  const contentSecurityPolicy = shellResponse.headers.get("content-security-policy") ?? "";
+  if (!contentSecurityPolicy.includes("frame-ancestors 'none'") || shellResponse.headers.get("x-content-type-options") !== "nosniff" || shellResponse.headers.get("referrer-policy") !== "no-referrer") {
+    throw new Error("Static application shell is missing its CSP or security headers.");
+  }
 
   const crossOriginMutation = await fetchWithTimeout(origin + "/api/notes", {
     method: "POST", headers: { "Content-Type": "application/json", "Origin": "https://attacker.example" },
@@ -476,12 +482,14 @@ async function run() {
   const canvas = (await canvasCreate.json()).canvas;
   const invalidCanvasReference = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Invalid reference must not replace board", nodes: [{ id: "ci-node-invalid", nodeType: "note", referenceId: "missing-note-id", content: "Missing target" }], edges: [] }) });
   await expectStatus(invalidCanvasReference, 400, "Reject missing Canvas reference");
-  const canvasSave = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map", nodes: [{ id: "ci-node-a", nodeType: "text", content: "Entry point", x: 10, y: 20 }, { id: "ci-node-b", nodeType: "finding", referenceId: finding.id, content: "Observed finding", x: 300, y: 20 }], edges: [{ id: "ci-edge-a", fromNode: "ci-node-a", toNode: "ci-node-b", label: "leads to" }] }) });
+  const invalidCanvasViewport = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Invalid viewport", viewport: { x: "not-a-number", y: 0, zoom: 1 }, nodes: [], edges: [] }) });
+  await expectStatus(invalidCanvasViewport, 400, "Reject invalid Canvas viewport");
+  const canvasSave = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map", viewport: { x: 24, y: -16, zoom: 1.25 }, nodes: [{ id: "ci-node-a", nodeType: "text", content: "Entry point", x: 10, y: 20 }, { id: "ci-node-b", nodeType: "finding", referenceId: finding.id, content: "Observed finding", x: 300, y: 20 }], edges: [{ id: "ci-edge-a", fromNode: "ci-node-a", toNode: "ci-node-b", label: "leads to" }] }) });
   await expectStatus(canvasSave, 200, "Save Canvas nodes and edges");
   const canvasRead = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id);
   await expectStatus(canvasRead, 200, "Read Canvas board");
   const savedCanvas = (await canvasRead.json()).canvas;
-  if (savedCanvas.nodes.length !== 2 || savedCanvas.edges.length !== 1) throw new Error("Canvas nodes/edges were not persisted.");
+  if (savedCanvas.nodes.length !== 2 || savedCanvas.edges.length !== 1 || savedCanvas.viewport.x !== 24 || savedCanvas.viewport.y !== -16 || savedCanvas.viewport.zoom !== 1.25) throw new Error("Canvas nodes, edges or viewport were not persisted.");
 
   const report = await fetchWithTimeout(origin + "/api/pentest/reports/" + engagement.id + "/markdown");
   await expectStatus(report, 200, "Generate engagement Markdown report");
