@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
 import { PentestWorkspace } from "./PentestWorkspace";
-import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
+import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, listTrashNotes, restoreTrashNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
-type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags" | "pentest";
+type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags" | "pentest" | "trash";
 type RightTab = "outline" | "backlinks" | "properties" | "evidence";
 type ThemeMode = "dark" | "light";
 type StorageMode = "connecting" | "d1" | "local" | "unavailable";
@@ -109,6 +109,7 @@ function ToolbarButton({
 
 export default function App() {
   const [notes, setNotes] = useState<NoteDocument[]>(() => readLocal(NOTES_KEY, starterNotes));
+  const [trashNotes, setTrashNotes] = useState<NoteDocument[]>([]);
   const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
   const [saveTrigger, setSaveTrigger] = useState(0);
@@ -738,6 +739,40 @@ export default function App() {
     }
   }
 
+  async function openTrash() {
+    setSidebarTab("trash");
+    setLeftOpen(true);
+    setMobilePanel(true);
+    if (storageMode !== "d1") {
+      setNotice("Trash is available while connected to the private vault.");
+      return;
+    }
+    try {
+      setTrashNotes(await listTrashNotes());
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not load deleted notes.");
+    }
+  }
+
+  async function restoreFromTrash(id: string) {
+    try {
+      const restored = await restoreTrashNote(id);
+      setNotes((current) => [...current.filter((note) => note.id !== restored.id), restored]);
+      setTrashNotes((current) => current.filter((note) => note.id !== id));
+      setSelectedId(restored.id);
+      setOpenTabs((current) => current.includes(restored.id) ? current : [...current, restored.id]);
+      setNotice("Note restored from Trash.");
+      try {
+        const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
+        setFolderPaths(remoteFolders.map((folder) => folder.path));
+        setTags(remoteTags);
+        setVaultGraph(remoteGraph);
+      } catch { /* The note restore has already committed. */ }
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not restore this note.");
+    }
+  }
+
   function openSettings() {
     setSettingsOpen(true);
     setContextMenu(null);
@@ -842,6 +877,7 @@ export default function App() {
             <ToolbarButton label="Pentest workspace" icon="target" active={sidebarTab === "pentest"} onClick={() => { setSidebarTab("pentest"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Bookmarks" icon="bookmark" active={sidebarTab === "bookmarks"} onClick={() => { setSidebarTab("bookmarks"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Tags" icon="tag" active={sidebarTab === "tags"} onClick={() => { setSidebarTab("tags"); setLeftOpen(true); setMobilePanel(true); }} />
+            <ToolbarButton label="Trash" icon="trash" active={sidebarTab === "trash"} onClick={() => void openTrash()} />
           </div>
           <div className="ribbon-bottom">
             <ToolbarButton label="Settings" icon="settings" onClick={openSettings} />
@@ -850,7 +886,7 @@ export default function App() {
 
         <aside className="left-sidebar" aria-label="Navigation panel">
           <div className="sidebar-topline">
-            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : sidebarTab === "pentest" ? "PENTEST WORKSPACE" : "BOOKMARKS"}</span>
+            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : sidebarTab === "pentest" ? "PENTEST WORKSPACE" : sidebarTab === "trash" ? "TRASH" : "BOOKMARKS"}</span>
             <div>
               {sidebarTab === "files" && <><ToolbarButton label="New folder" icon="folder" onClick={() => createFolder()} /><ToolbarButton label="New note" icon="filePlus" onClick={() => createNote()} /></>}
               <ToolbarButton label="Collapse sidebar" icon="panelLeftClose" onClick={() => { setLeftOpen(false); setMobilePanel(false); }} />
@@ -884,6 +920,27 @@ export default function App() {
                 </button>
               ))}
               {visibleNotes.length === 0 && <div className="panel-empty">No matching notes.</div>}
+            </div>
+          )}
+
+          {sidebarTab === "trash" && (
+            <div className="sidebar-content">
+              <div className="panel-section-heading">DELETED NOTES · {trashNotes.length}</div>
+              {storageMode !== "d1" ? (
+                <div className="panel-empty">Connect to the private vault to view and restore deleted notes.</div>
+              ) : (
+                <>
+                  <div className="search-summary">Restore a note to return it to its original folder.</div>
+                  {trashNotes.map((note) => (
+                    <div className="bookmark-row" key={note.id}>
+                      <Icon name="trash" size={13} />
+                      <span><strong>{note.title}</strong><small>{note.folderPath} · {new Date(note.updatedAt).toLocaleString()}</small></span>
+                      <button type="button" className="subtle-button" onClick={() => void restoreFromTrash(note.id)} title="Restore note"><Icon name="undo2" size={13} /></button>
+                    </div>
+                  ))}
+                  {trashNotes.length === 0 && <div className="panel-empty">Trash is empty.</div>}
+                </>
+              )}
             </div>
           )}
 
