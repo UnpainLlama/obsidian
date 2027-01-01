@@ -1,99 +1,120 @@
-# Noodlebin replacement and data migration plan
+# One-shot Noodlebin source replacement and Cloudflare cutover
 
-## Objective and boundaries
+## Decision
 
-Replace the old Noodlebin application with the single-owner Pentest Knowledge Workspace in this repository. Noodlebin is a source of user-visible behaviours and data-format knowledge, not a codebase to transplant wholesale. Keep the old deployment available as a rollback target until the replacement is verified.
+Replace the application source in `UnpainLlama/noodlebin` in one controlled operation with the completed and validated application from `UnpainLlama/obsidian`.
 
-This preparation does not change production routing, DNS, Cloudflare bindings, the old repository, the private data repository, or source R2 objects. The product remains single-owner. Do not import Noodlebin's app password, credentials, or legacy session cookies. The replacement uses the Cloudflare Access owner gate already implemented here.
+This is a **source-code replacement**, not a Git merge of the two applications and not a data migration. Do not build or use an importer, HTML-to-Markdown converter, ID mapper, archive transformer or legacy R2-to-D1 migration pipeline for this cutover.
 
-## Repository and runtime inventory
+The Obsidian repository is the source of truth for the replacement application. Noodlebin is the destination repository and the existing Cloudflare project/hostname context. The old Noodlebin application code and features are not to be carried forward merely for compatibility.
 
-| Area | Noodlebin | Replacement |
-|---|---|---|
-| Hosting | Cloudflare Pages Functions | Cloudflare Worker + Vite/React |
-| Persistence | Private R2 bucket, binding `BUCKET` | D1 for structured records; private R2 for evidence files |
-| Archive index | `index.json`, version 1, `nodes` array | Relational D1 tables |
-| Note body | `notes/{id}.html`, fetched by ID | Markdown in D1 `notes.content` |
-| Binary files | `files/{id}.{ext}` in R2 | Current R2 model is evidence attachments linked to evidence records |
-| Temporary uploads | `_staging/{random-id}` | Direct private R2 upload plus D1 metadata |
-| Concurrency | R2 ETag revision + short lock; index published after object writes | D1 note revision compare-and-update |
-| Authentication | App password and signed HttpOnly cookie | Cloudflare Access JWT, one configured owner |
+Keep the product single-owner. Do not add registration, invitations, organizations, teams, memberships, tenants, role management, account switching, collaboration or multi-user settings.
 
-Noodlebin's index nodes use compact fields including `id`, `p` (parent), `k` (node kind), `t` (title), timestamps, deletion state and file metadata. A node can represent a note, folder or uploaded file. Note bodies are separate R2 objects. Noodlebin auto-saves after a short delay and rejects stale archive writes using a revision token.
+## What is replaced
 
-The private `noodlebin-data` repository must be treated as sensitive. Do not fetch or migrate `auth/credentials.json`, password hashes, passkeys, tokens, session secrets or other authentication material. The public Noodlebin README and current runtime code describe R2 as the app's runtime store; verify the configured Cloudflare bucket and production project before treating any other copy as authoritative.
+In one atomic repository update, replace the tracked application source in `UnpainLlama/noodlebin` with the complete contents of the selected, tested Obsidian release commit. This includes the React/Vite frontend, Worker API, D1 migrations, R2 evidence handling, tests, scripts, documentation, CI workflow, Wrangler configuration and required project metadata.
 
-## Behaviour parity and replacement gaps
+Do not selectively transplant old Noodlebin files or preserve its Pages Functions, password login, HTML editor, R2 index implementation, legacy import scripts or old app UI. Do not combine the old and new package manifests.
 
-The new workspace already provides Markdown notes, nested folders, bookmarks, search, tags, wiki links, backlinks, graph, split view, revisions, pentest engagements, findings, asset scope, observations, remediation, test cases/runs, Canvas, Bases, reports and evidence attachments.
+Before writing to Noodlebin:
+1. Finish the Obsidian work and merge its accepted implementation into `UnpainLlama/obsidian` main, or otherwise identify one immutable validated commit as the release source.
+2. Run the full CI validation on that exact commit and record its SHA.
+3. Create a recoverable pre-replacement reference for Noodlebin (tag or branch) and record its current main SHA.
+4. Verify that the destination repository's old source can be restored independently of the new deployment.
+5. Build the replacement tree from the Obsidian commit and update Noodlebin main as one coherent commit. Do not expose a half-copied repository state.
 
-The following Noodlebin behaviours need an explicit parity decision or implementation before production cutover:
+## Data boundary: no legacy importer
 
-1. **Generic file nodes.** Noodlebin files are first-class archive-tree nodes and can exist without a finding/evidence record. The replacement currently models uploads as evidence attachments tied to an evidence record. Add a general vault-file model (or a clearly designed note-attachment model); do not force unrelated user files to become pentest evidence.
-2. **HTML-to-Markdown conversion.** Convert legacy HTML note bodies with a controlled converter and sanitization pass. Preserve headings, paragraphs, lists, tables, code, links, emphasis and image references. Never execute or directly render imported HTML.
-3. **Embedded files and previews.** Rewrite legacy local URLs such as `/api/files/{id}.{ext}` to an authenticated replacement file route. Preserve names, MIME, sizes and SHA-256. Noodlebin previews selected image formats, PDF and audio; the new evidence allowlist is narrower. Decide AVIF/audio support and force HTML, SVG, scripts and unknown types to download as attachments.
-4. **Tree semantics.** Preserve parent-child relationships, folder paths, original timestamps, deleted state, sibling ordering and bookmark references. The current replacement sorts folders and notes alphabetically, so ordering parity is not automatic.
-5. **Temporal search.** Noodlebin has date-oriented filters (month/year/week). Add useful created/updated date filters and a timeline before cutover.
-6. **Trash and revisions.** Provide visible recovery controls and prove deleted notes and prior revisions can be restored. Preserve deleted records rather than silently dropping them.
-7. **Offline and concurrency.** Preserve local edits on divergence, show a conflict-resolution path, and ensure stale saves cannot overwrite newer content.
-8. **Upload lifecycle.** Define cleanup for abandoned staged uploads and keep metadata/object state consistent through deletion and restore.
-9. **Authentication.** Replace legacy password sessions with Cloudflare Access and verify the owner email/audience on the deployed hostname. Never reuse legacy credential material.
+The existing Noodlebin R2 archive is **not converted or imported** into the new D1 vault.
 
-## Data migration design
+The legacy archive currently uses:
+- `index.json` for its tree and metadata.
+- `notes/{id}.html` for note bodies.
+- `files/{id}.{ext}` for uploaded files.
+- `_staging/{random-id}` for temporary uploads.
 
-### Source snapshot
+The replacement application uses D1 for its structured vault records and a separate private R2 bucket for evidence attachments. These storage models are incompatible by design, and copying the old repository code does not make the old data readable by the new application.
 
-1. Identify the actual legacy Pages project, account, production branch, R2 binding and bucket name. Confirm the deployed project points at the expected private bucket.
-2. Keep the old application unchanged until the final read-only migration window.
-3. Export `index.json`, every referenced `notes/{id}.html` object, every `files/{id}.{ext}` object, and all node metadata needed for filenames, timestamps, parent links, MIME types and deletion state.
-4. Generate a manifest with source key, node ID, byte size, MIME type and SHA-256. Compare counts and hashes before importing.
-5. Make an independent, versioned backup of the source bucket and verify that it can be read back.
+Operational rules:
+- Leave the existing `noodlebin-data` R2 bucket and its objects untouched.
+- Do not fetch or expose the private `noodlebin-data` repository as part of this source replacement.
+- Do not copy old passwords, password hashes, session cookies, signing secrets or other authentication material.
+- Configure the replacement with its own D1 database and private evidence R2 bucket.
+- The new vault starts with no migrated legacy notes, files, bookmarks or archive history.
+- Keep the old Pages deployment and its old bucket available as a separate rollback/reference option until the new Worker is verified.
+- If the old archive must remain accessible, retain its old deployment on a separate, controlled legacy URL. Do not connect the old archive bucket to the new Worker as though it were a D1 database.
 
-### Transform and import
+## Replacement runtime
 
-1. Parse the v1 archive index as untrusted structured input. Validate unique IDs, parent references, allowed node kinds, safe file extensions, timestamps and size limits.
-2. Convert HTML to Markdown using an explicit allowlist. Preserve structure while removing scripts, event handlers, active embeds, forms, iframes and unsafe URL schemes.
-3. Import notes while preserving source IDs through an explicit ID map. Preserve folders and parent paths; record collisions and unresolved parents in a migration report rather than guessing.
-4. Import generic files into a dedicated vault-file model and private R2 destination. Store original filename, media type, size, checksum, source key and destination key. Rewrite embedded media references to the new authenticated route.
-5. Preserve Trash entries and timestamps. Do not turn soft-deleted records into active notes.
-6. Rebuild tags, search, wiki links, backlinks and graph indexes only after primary records are imported.
-7. Retain a source-to-target mapping and an HTML conversion report so every imported item is traceable.
+The old application is a Cloudflare Pages Functions application with a private R2 archive and password-issued session cookie.
 
-## Staging and reconciliation
+The replacement is a Cloudflare Worker application using:
+- React + TypeScript + Vite for the frontend.
+- Hono on Cloudflare Workers for the API.
+- Cloudflare D1 for notes, folders, revisions and structured pentest records.
+- A private R2 bucket for evidence attachments and screenshots.
+- Cloudflare Access for the single owner.
+- Wrangler migrations and deployment configuration.
 
-Use a dedicated staging D1 database and private staging R2 bucket, never the live destination.
+The existing Pages project configuration cannot simply be assumed to deploy the new Worker. Before cutover, identify the actual Cloudflare account, Pages project, Worker service, D1 database, R2 bucket, Access application, hostname and route. Confirm who owns each resource and whether the current domain is attached to Pages.
 
-- Run the converter twice and verify deterministic output.
-- Compare note counts by kind and folder.
-- Compare file counts, sizes and SHA-256 digests.
-- List orphaned index nodes, missing note bodies, dangling file references and unresolved embedded-media links.
-- Test editing, revisions, Trash, file previews/downloads, mobile layout, offline conflict handling, temporal search, bookmarks, internal links and every pentest workflow.
-- Run a final delta migration after writes are frozen. Do not run two writable versions against the same archive.
+## Cloudflare preparation
 
-## Cutover sequence
+1. Create or identify the production D1 database for the replacement. Replace the placeholder database UUID in `wrangler.jsonc` with the verified database ID.
+2. Create or identify the private evidence R2 bucket and confirm the `EVIDENCE_BUCKET` binding.
+3. Apply all D1 migrations remotely and verify the resulting schema.
+4. Configure Worker variables/secrets for the Cloudflare Access team domain, audience and owner email. Do not reuse Noodlebin's app password or session secret.
+5. Configure the Cloudflare Access application and owner-only policy for the intended production hostname.
+6. Deploy and validate the Worker on its temporary `workers.dev` hostname or a staging hostname before changing the production route.
+7. Confirm static assets, SPA fallback, API routes, authenticated evidence upload/download, vault backup/restore and owner rejection behaviour.
+8. Confirm production observability and a way to roll back the hostname/route to the old Pages deployment.
 
-1. Confirm a verified, restorable source backup and a complete staging import report.
-2. Configure the new Worker with the correct D1 database, private R2 bucket, Cloudflare Access application and owner-only policy.
-3. Verify the production hostname through the Access gate, owner validation, file downloads and backup endpoints.
-4. Freeze Noodlebin writes, take the final delta snapshot, import it and reconcile counts and hashes.
-5. Switch the production route/custom domain to the new Worker only after every go/no-go item passes.
-6. Keep the old Pages deployment and source bucket intact and read-only for rollback.
+Do not put production secrets in GitHub files, commits, examples or logs.
+
+## Validation gates
+
+The replacement is eligible for the one-shot repository update only after:
+- The exact Obsidian release commit passes typecheck, build and D1 API smoke tests.
+- The remaining product requirements are implemented and reviewed.
+- The dependency lockfile and CI dependency policy are settled.
+- Browser-level smoke/regression checks cover the main workspace and pentest workflows.
+- D1 production migrations run successfully against the intended database.
+- R2 evidence upload, download and deletion work with the intended private bucket.
+- Cloudflare Access accepts only the configured owner on the intended hostname.
+- The Worker works on a staging hostname without relying on the old Pages runtime.
+- A pre-replacement Noodlebin source reference and old Pages rollback path have been verified.
+
+Passing GitHub CI alone is not sufficient for production cutover.
+
+## One-shot cutover sequence
+
+1. Freeze changes to both repositories while recording the exact source and destination commit SHAs.
+2. Create and verify the Noodlebin pre-replacement tag/branch.
+3. Copy the complete Obsidian release tree into Noodlebin and publish it as one commit on Noodlebin main. Preserve the Obsidian repository as the development/source repository.
+4. Verify the destination tree matches the chosen Obsidian release tree, apart from explicitly documented destination-only metadata if any.
+5. Configure the destination Cloudflare project to deploy as a Worker using Wrangler. Do not assume the old Pages build configuration remains valid.
+6. Deploy to staging and perform the full validation gates again against the destination repository.
+7. Deploy the Worker to production while leaving the old Pages deployment and legacy R2 bucket intact.
+8. Switch the production hostname/route to the Worker only after validation succeeds.
+9. Verify login/access, app shell, notes, structured pentest workflows, backups, evidence uploads/downloads and error handling from the production hostname.
 
 ## Rollback
 
-If a blocking issue appears, route the hostname back to the unchanged Pages deployment. Freeze writes to one side before reconciling data. Never run both applications as simultaneous writers to the same archive. Preserve the post-cutover D1/R2 backup before any rollback that could discard new notes or evidence.
+If the Worker or production route fails:
+1. Switch the hostname/route back to the unchanged old Pages deployment.
+2. Keep the new Worker, D1 database and evidence bucket intact for diagnosis.
+3. Do not delete or overwrite the legacy R2 bucket.
+4. Preserve a backup of any new D1/R2 data created after cutover before attempting another deployment.
+5. Restore Noodlebin's source branch/tag only when a code rollback is needed; do not confuse a repository rollback with a Cloudflare routing rollback.
 
-## Go/no-go checklist
+Never run both applications as simultaneous writers to the same archive. They have separate storage models and the old archive is not synchronized with the new vault.
 
-- [ ] Source R2 snapshot has a verified manifest and independent backup.
-- [ ] Every note, folder, file, timestamp, deleted entry and bookmark is accounted for.
-- [ ] HTML-to-Markdown conversion has a reviewable report; no active HTML is executed.
-- [ ] Generic file storage exists independently of pentest evidence.
-- [ ] Every legacy preview type has a deliberate preview/download policy.
-- [ ] Search, temporal filters, sort order and Trash have parity.
-- [ ] Conflict handling preserves offline edits and exposes a clear resolution flow.
-- [ ] Staging counts and file SHA-256 values reconcile.
-- [ ] Cloudflare Access owner-only gate and production D1/R2 bindings are verified.
-- [ ] Rollback routing and data reconciliation are tested.
+## Explicit non-goals
 
-**Production cutover is not part of this preparation.** Keep both legacy repositories, the old deployment and source R2 objects untouched until the go/no-go criteria are satisfied.
+- No Noodlebin-to-Obsidian data importer.
+- No HTML-to-Markdown conversion pipeline.
+- No legacy R2 archive to D1 transfer.
+- No preservation or transplantation of the old Noodlebin application code.
+- No reuse of legacy password/session credentials.
+- No production route, DNS or Pages binding change during preparation.
+- No deletion or mutation of the old Noodlebin R2 archive.
