@@ -60,7 +60,7 @@ export type VaultGraph = {
   edges: GraphEdge[];
 };
 
-type NoteListResponse = { notes: PersistedNote[] };
+type NoteListResponse = { notes: PersistedNote[]; nextCursor?: string | null };
 type NoteResponse = { note: PersistedNote };
 
 export class NotesApiError extends Error {
@@ -104,9 +104,21 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+async function listAllNotePages(path: string): Promise<PersistedNote[]> {
+  const notes: PersistedNote[] = [];
+  let cursor: string | null = null;
+  do {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+    const result = await request<NoteListResponse>(path + query);
+    notes.push(...result.notes);
+    cursor = result.nextCursor ?? null;
+  } while (cursor);
+  return notes;
+}
+
 export async function listNotes(): Promise<PersistedNote[]> {
-  const result = await request<NoteListResponse>("/api/notes");
-  return result.notes;
+  const notes = await listAllNotePages("/api/notes");
+  return notes.sort((a, b) => a.folderPath.localeCompare(b.folderPath) || a.title.localeCompare(b.title));
 }
 
 export async function createNote(note: NoteDocument): Promise<PersistedNote> {
@@ -136,8 +148,7 @@ export async function deleteNote(id: string): Promise<void> {
 }
 
 export async function listTrashNotes(): Promise<PersistedNote[]> {
-  const result = await request<NoteListResponse>("/api/notes/trash");
-  return result.notes;
+  return listAllNotePages("/api/notes/trash");
 }
 
 export async function restoreTrashNote(id: string): Promise<PersistedNote> {
