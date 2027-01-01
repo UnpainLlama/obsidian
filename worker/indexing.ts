@@ -82,9 +82,9 @@ export async function ensureFolderPath(database: D1Database, folderPath: string)
       ).bind(path, part, parentPath, now, now),
     );
   }
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
-  }
+  // Folder creation is bounded to 20 path segments, so keep it in one
+  // transaction rather than leaving half a hierarchy on a later batch error.
+  await database.batch(statements);
 }
 
 export async function rebuildVaultIndexes(database: D1Database): Promise<void> {
