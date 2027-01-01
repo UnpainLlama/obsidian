@@ -31,7 +31,13 @@ function normalizeFolderPath(value: string): string | null {
   if (!value || value.length > 500) return null;
   const parts = value.split("/").map((part) => part.trim());
   if (parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
-  if (parts.some((part) => part === "." || part === ".." || part.length > 120 || /[\\x00-\\x1f\\x7f]/.test(part))) return null;
+  if (parts.some((part) =>
+    part === "." || part === ".." || part.length > 120 ||
+    part.split("").some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  )) return null;
   const normalized = parts.join("/");
   return normalized.length <= 500 ? normalized : null;
 }
