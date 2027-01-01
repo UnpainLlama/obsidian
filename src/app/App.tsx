@@ -580,7 +580,7 @@ export default function App() {
   }
 
   const commandItems = [
-    { label: "Create new note", hint: "Ctrl N", icon: "filePlus" as IconName, action: createNote },
+    { label: "Create new note", hint: "Ctrl N", icon: "filePlus" as IconName, action: () => createNote() },
     { label: "Search in vault", hint: "Ctrl Shift F", icon: "search" as IconName, action: () => { setSidebarTab("search"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open bookmarks", hint: "", icon: "bookmark" as IconName, action: () => { setSidebarTab("bookmarks"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open graph view", hint: "", icon: "graph" as IconName, action: () => { setSidebarTab("graph"); setLeftOpen(true); setCommandOpen(false); } },
@@ -767,7 +767,7 @@ export default function App() {
                   <button type="button" className="tab-close" aria-label={`Close ${note.title}`} onClick={() => closeTab(note.id)}><Icon name="x" size={12} /></button>
                 </div>
               ))}
-              <button className="tab-add" type="button" title="New note" onClick={createNote}><Icon name="plus" size={15} /></button>
+              <button className="tab-add" type="button" title="New note" onClick={() => createNote()}><Icon name="plus" size={15} /></button>
             </div>
             <div className="tab-tools">
               <ToolbarButton label={leftOpen ? "Hide left sidebar" : "Show left sidebar"} icon={leftOpen ? "panelLeftClose" : "panelLeft"} onClick={() => setLeftOpen((value) => !value)} />
@@ -840,7 +840,7 @@ export default function App() {
             <div className="empty-workspace">
               <Icon name="fileText" size={30} />
               <strong>No note selected</strong>
-              <button type="button" onClick={createNote}>Create a note</button>
+              <button type="button" onClick={() => createNote()}>Create a note</button>
             </div>
           )}
         </main>
