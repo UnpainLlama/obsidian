@@ -48,6 +48,7 @@ type FindingRow = {
   created_at: string;
   updated_at: string;
   evidence_count?: number;
+  asset_ids?: string | null;
 };
 
 type EvidenceRow = {
@@ -139,6 +140,7 @@ function mapFinding(row: FindingRow) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     evidenceCount: row.evidence_count ?? 0,
+    assetIds: row.asset_ids ? row.asset_ids.split(",").filter(Boolean) : [],
   };
 }
 
@@ -257,7 +259,7 @@ evidence.get("/findings", async (context) => {
   const noteId = context.req.query("noteId");
   const engagementId = context.req.query("engagementId");
   if ((noteId && !validId(noteId)) || (engagementId && !validId(engagementId))) return invalid("Invalid finding filter.");
-  let sql = "SELECT f.id, f.engagement_id, f.note_id, f.title, f.severity, f.status, f.target, f.summary, f.impact, f.remediation, f.created_at, f.updated_at, COUNT(DISTINCT e.id) AS evidence_count FROM findings f LEFT JOIN evidence_records e ON e.finding_id = f.id AND e.deleted_at IS NULL WHERE f.deleted_at IS NULL";
+  let sql = "SELECT f.id, f.engagement_id, f.note_id, f.title, f.severity, f.status, f.target, f.summary, f.impact, f.remediation, f.created_at, f.updated_at, COUNT(DISTINCT e.id) AS evidence_count, GROUP_CONCAT(DISTINCT fa.asset_id) AS asset_ids FROM findings f LEFT JOIN evidence_records e ON e.finding_id = f.id AND e.deleted_at IS NULL LEFT JOIN finding_assets fa ON fa.finding_id = f.id WHERE f.deleted_at IS NULL";
   const binds: string[] = [];
   if (noteId) { sql += " AND f.note_id = ?"; binds.push(noteId); }
   if (engagementId) { sql += " AND f.engagement_id = ?"; binds.push(engagementId); }
@@ -280,6 +282,9 @@ evidence.post("/findings", async (context) => {
   const severity = String(record?.severity ?? "medium");
   const noteId = record?.noteId === null || record?.noteId === undefined || record.noteId === "" ? null : record.noteId;
   const engagementId = record?.engagementId === null || record?.engagementId === undefined || record.engagementId === "" ? null : record.engagementId;
+  const assetIdsValue = record?.assetIds === undefined ? [] : record.assetIds;
+  if (!Array.isArray(assetIdsValue) || assetIdsValue.length > 50 || !assetIdsValue.every(validId) || new Set(assetIdsValue).size !== assetIdsValue.length) return invalid("Asset links must be a unique list of up to 50 valid asset IDs.");
+  const assetIds = assetIdsValue as string[];
   if (!title || !title.length || target === null || summary === null || impact === null || remediation === null) return invalid("Provide a title and valid finding fields.");
   if (!["info", "low", "medium", "high", "critical"].includes(severity)) return invalid("Invalid finding severity.");
   if ((noteId !== null && !validId(noteId)) || (engagementId !== null && !validId(engagementId))) return invalid("Invalid note or engagement reference.");
@@ -289,13 +294,22 @@ evidence.post("/findings", async (context) => {
     const engagement = await database.prepare("SELECT id FROM engagements WHERE id = ? AND deleted_at IS NULL").bind(engagementId).first<{ id: string }>();
     if (!engagement) return context.json({ error: "ENGAGEMENT_NOT_FOUND" }, 404);
   }
+  if (assetIds.length) {
+    const placeholders = assetIds.map(() => "?").join(", ");
+    const linkedAssets = await database.prepare("SELECT id, engagement_id FROM assets WHERE deleted_at IS NULL AND id IN (" + placeholders + ")").bind(...assetIds).all<{ id: string; engagement_id: string | null }>();
+    if ((linkedAssets.results ?? []).length !== assetIds.length) return context.json({ error: "ASSET_NOT_FOUND" }, 404);
+    if (engagementId && (linkedAssets.results ?? []).some((asset) => asset.engagement_id && asset.engagement_id !== engagementId)) return invalid("A finding can only link assets in its engagement or unassigned assets.");
+  }
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
-  await database.prepare(
-    "INSERT INTO findings (id, engagement_id, note_id, title, severity, status, target, summary, impact, remediation, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, NULL)",
-  ).bind(id, engagementId as string | null, noteId as string | null, title, severity, target, summary, impact, remediation, now, now).run();
+  const statements = [
+    database.prepare("INSERT INTO findings (id, engagement_id, note_id, title, severity, status, target, summary, impact, remediation, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, NULL)")
+      .bind(id, engagementId as string | null, noteId as string | null, title, severity, target, summary, impact, remediation, now, now),
+    ...assetIds.map((assetId) => database.prepare("INSERT INTO finding_assets (finding_id, asset_id, created_at) VALUES (?, ?, ?)").bind(id, assetId, now)),
+  ];
+  await database.batch(statements);
   return context.json({ finding: {
-    id, engagementId, noteId, title, severity, status: "open", target, summary, impact, remediation,
+    id, engagementId, noteId, title, severity, status: "open", target, summary, impact, remediation, assetIds,
     createdAt: now, updatedAt: now, evidenceCount: 0,
   } }, 201);
 });
@@ -313,25 +327,43 @@ evidence.patch("/findings/:id", async (context) => {
   const summary = record?.summary === undefined ? undefined : textField(record.summary, 8000);
   const impact = record?.impact === undefined ? undefined : textField(record.impact, 8000);
   const remediation = record?.remediation === undefined ? undefined : textField(record.remediation, 8000);
+  const assetIdsProvided = record?.assetIds !== undefined;
+  const assetIdsValue = assetIdsProvided ? record.assetIds : [];
   if ((status !== undefined && !["open", "confirmed", "remediation", "resolved", "false_positive"].includes(String(status))) ||
       (severity !== undefined && !["info", "low", "medium", "high", "critical"].includes(String(severity))) ||
       target === null || summary === null || impact === null || remediation === null ||
-      (status === undefined && severity === undefined && target === undefined && summary === undefined && impact === undefined && remediation === undefined)) {
-    return invalid("Provide valid finding status, severity or text fields.");
+      (assetIdsProvided && (!Array.isArray(assetIdsValue) || assetIdsValue.length > 50 || !assetIdsValue.every(validId) || new Set(assetIdsValue).size !== assetIdsValue.length)) ||
+      (status === undefined && severity === undefined && target === undefined && summary === undefined && impact === undefined && remediation === undefined && !assetIdsProvided)) {
+    return invalid("Provide valid finding fields and asset links.");
   }
-  const result = await database.prepare(
-    "UPDATE findings SET status = COALESCE(?, status), severity = COALESCE(?, severity), target = COALESCE(?, target), summary = COALESCE(?, summary), impact = COALESCE(?, impact), remediation = COALESCE(?, remediation), updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-  ).bind(
-    status === undefined ? null : String(status),
-    severity === undefined ? null : String(severity),
-    target === undefined ? null : target,
-    summary === undefined ? null : summary,
-    impact === undefined ? null : impact,
-    remediation === undefined ? null : remediation,
-    new Date().toISOString(),
-    id,
-  ).run();
-  if (result.meta.changes !== 1) return context.json({ error: "FINDING_NOT_FOUND" }, 404);
+  const current = await database.prepare("SELECT engagement_id FROM findings WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ engagement_id: string | null }>();
+  if (!current) return context.json({ error: "FINDING_NOT_FOUND" }, 404);
+  const assetIds = assetIdsValue as string[];
+  if (assetIdsProvided && assetIds.length) {
+    const placeholders = assetIds.map(() => "?").join(", ");
+    const linkedAssets = await database.prepare("SELECT id, engagement_id FROM assets WHERE deleted_at IS NULL AND id IN (" + placeholders + ")").bind(...assetIds).all<{ id: string; engagement_id: string | null }>();
+    if ((linkedAssets.results ?? []).length !== assetIds.length) return context.json({ error: "ASSET_NOT_FOUND" }, 404);
+    if (current.engagement_id && (linkedAssets.results ?? []).some((asset) => asset.engagement_id && asset.engagement_id !== current.engagement_id)) return invalid("A finding can only link assets in its engagement or unassigned assets.");
+  }
+  const now = new Date().toISOString();
+  const statements = [
+    database.prepare("UPDATE findings SET status = COALESCE(?, status), severity = COALESCE(?, severity), target = COALESCE(?, target), summary = COALESCE(?, summary), impact = COALESCE(?, impact), remediation = COALESCE(?, remediation), updated_at = ? WHERE id = ? AND deleted_at IS NULL")
+      .bind(
+        status === undefined ? null : String(status),
+        severity === undefined ? null : String(severity),
+        target === undefined ? null : target,
+        summary === undefined ? null : summary,
+        impact === undefined ? null : impact,
+        remediation === undefined ? null : remediation,
+        now,
+        id,
+      ),
+  ];
+  if (assetIdsProvided) {
+    statements.push(database.prepare("DELETE FROM finding_assets WHERE finding_id = ?").bind(id));
+    for (const assetId of assetIds) statements.push(database.prepare("INSERT INTO finding_assets (finding_id, asset_id, created_at) VALUES (?, ?, ?)").bind(id, assetId, now));
+  }
+  await database.batch(statements);
   return context.json({ ok: true, id });
 });
 

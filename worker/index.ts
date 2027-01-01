@@ -8,6 +8,17 @@ import type { WorkerEnvironment } from "./types";
 
 const app = new Hono<{ Bindings: WorkerEnvironment }>();
 
+app.use("/api/*", async (context, next) => {
+  await next();
+  context.header("Cache-Control", "private, no-store");
+  context.header("X-Content-Type-Options", "nosniff");
+  context.header("X-Frame-Options", "DENY");
+  context.header("Referrer-Policy", "no-referrer");
+  context.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  context.header("Cross-Origin-Resource-Policy", "same-origin");
+  context.header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+});
+
 app.get("/api/health", (context) =>
   context.json({
     ok: true,
