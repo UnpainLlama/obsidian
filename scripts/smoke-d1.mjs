@@ -362,6 +362,11 @@ async function run() {
   const assetList = await fetchWithTimeout(origin + "/api/pentest/assets?engagementId=" + encodeURIComponent(engagement.id));
   await expectStatus(assetList, 200, "List engagement assets");
   if (!(await assetList.json()).assets.some((item) => item.id === pentestAsset.id && item.scopeStatus === "in_scope")) throw new Error("Asset inventory omitted the created asset.");
+  const findingAssetPatch = await fetchWithTimeout(origin + "/api/evidence/findings/" + finding.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetIds: [pentestAsset.id] }) });
+  await expectStatus(findingAssetPatch, 200, "Link finding to asset");
+  const findingsWithAsset = await fetchWithTimeout(origin + "/api/evidence/findings?engagementId=" + encodeURIComponent(engagement.id));
+  await expectStatus(findingsWithAsset, 200, "Read finding asset links");
+  if (!(await findingsWithAsset.json()).findings.some((item) => item.id === finding.id && item.assetIds.includes(pentestAsset.id))) throw new Error("Finding-to-asset relationship was not persisted.");
   const assetPatch = await fetchWithTimeout(origin + "/api/pentest/assets/" + pentestAsset.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scopeStatus: "needs_review" }) });
   await expectStatus(assetPatch, 200, "Update asset scope");
 
