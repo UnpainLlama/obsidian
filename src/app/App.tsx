@@ -204,7 +204,13 @@ export default function App() {
       try {
         const cached = readLocal<NoteDocument[]>(NOTES_KEY, starterNotes);
         let remote = await listNotes();
-        await reindexVault();
+        let indexWarning = "";
+        try {
+          await reindexVault();
+        } catch (error) {
+          indexWarning = "Vault opened, but the search index could not be rebuilt within the safe D1 transaction limits. Existing indexes were preserved; search may be stale.";
+          console.warn("Vault index rebuild was skipped; the existing index remains available.", error);
+        }
 
         if (remote.length === 0) {
           const seed = cached.length > 0 ? cached : starterNotes;
@@ -255,6 +261,7 @@ export default function App() {
         });
         setStorageMode("d1");
         setSaveStatus("saved");
+        if (indexWarning) setNotice(indexWarning);
       } catch (error) {
         if (!active) return;
 
