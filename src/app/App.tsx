@@ -1,12 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
+import { MarkdownEditor } from "./MarkdownEditor";
+import { createNote as createRemoteNote, deleteNote as deleteRemoteNote, listNotes, NotesApiError, updateNote as updateRemoteNote } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
 type SidebarTab = "files" | "search" | "bookmarks" | "graph";
 type RightTab = "outline" | "backlinks" | "properties";
 type ThemeMode = "dark" | "light";
+type StorageMode = "connecting" | "d1" | "local" | "unavailable";
+type SaveStatus = "connecting" | "saved" | "saving" | "local" | "conflict" | "error" | "unavailable";
+type SyncSnapshot = { revision: number; signature: string };
 type FolderNode = { name: string; path: string; notes: NoteDocument[]; children: FolderNode[] };
 type ContextMenuState = { x: number; y: number; noteId?: string } | null;
 
@@ -57,6 +62,14 @@ function buildFolderTree(notes: NoteDocument[]): FolderNode[] {
   return root.children;
 }
 
+function noteSignature(note: Pick<NoteDocument, "title" | "folderPath" | "content">): string {
+  return JSON.stringify([note.title, note.folderPath, note.content]);
+}
+
+function isLoopbackHost(): boolean {
+  return ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+}
+
 function countWords(value: string): number {
   return value.trim() ? value.trim().split(/\s+/).length : 0;
 }
@@ -87,6 +100,10 @@ function ToolbarButton({
 
 export default function App() {
   const [notes, setNotes] = useState<NoteDocument[]>(() => readLocal(NOTES_KEY, starterNotes));
+  const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
+  const syncedNotesRef = useRef<Map<string, SyncSnapshot>>(new Map());
+  const savingNotesRef = useRef<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState("welcome");
   const [openTabs, setOpenTabs] = useState<string[]>(["welcome"]);
   const [bookmarks, setBookmarks] = useState<string[]>(() => readLocal("pentest-workspace.bookmarks.v1", initialBookmarks));
@@ -122,8 +139,140 @@ export default function App() {
   const headings = selectedNote ? getHeadings(selectedNote.content) : [];
 
   useEffect(() => {
-    try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { setNotice("Local storage is full; export your notes before continuing."); }
+    try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { setNotice("Browser cache is full; note changes may not survive a reload."); }
   }, [notes]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function connectToD1() {
+      try {
+        const cached = readLocal<NoteDocument[]>(NOTES_KEY, starterNotes);
+        let remote = await listNotes();
+
+        if (remote.length === 0) {
+          const seed = cached.length > 0 ? cached : starterNotes;
+          for (const note of seed) {
+            await createRemoteNote(note);
+          }
+          remote = await listNotes();
+        } else {
+          const remoteIds = new Set(remote.map((note) => note.id));
+          const localOnly = cached.filter((note) => !remoteIds.has(note.id));
+          const overlappingChanges = cached.some((localNote) => {
+            const remoteNote = remote.find((candidate) => candidate.id === localNote.id);
+            return remoteNote && noteSignature(localNote) !== noteSignature(remoteNote);
+          });
+
+          if (overlappingChanges) {
+            try {
+              localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(cached));
+            } catch {
+              // The remote D1 copy remains authoritative; cache backup is best-effort.
+            }
+          }
+
+          for (const note of localOnly) {
+            await createRemoteNote(note);
+          }
+          if (localOnly.length > 0) remote = await listNotes();
+        }
+
+        if (!active) return;
+
+        syncedNotesRef.current = new Map(
+          remote.map((note) => [note.id, {
+            revision: note.revision,
+            signature: noteSignature(note),
+          }]),
+        );
+
+        setNotes(remote);
+        setSelectedId((current) => remote.some((note) => note.id === current) ? current : (remote[0]?.id ?? ""));
+        setOpenTabs((current) => {
+          const valid = current.filter((id) => remote.some((note) => note.id === id));
+          return valid.length > 0 ? valid : (remote[0] ? [remote[0].id] : []);
+        });
+        setStorageMode("d1");
+        setSaveStatus("saved");
+      } catch (error) {
+        if (!active) return;
+
+        if (isLoopbackHost()) {
+          setStorageMode("local");
+          setSaveStatus("local");
+          setNotice("Local D1 is not ready yet. Notes are using this browser's cache until the migration is applied.");
+        } else {
+          setStorageMode("unavailable");
+          setSaveStatus("unavailable");
+          setNotice("Cloud storage is unavailable. Your browser cache is retained; no remote save is being claimed.");
+        }
+
+        if (error instanceof NotesApiError) {
+          console.warn("Notes API is not ready:", error.code, error.message);
+        } else {
+          console.warn("Notes API connection failed:", error);
+        }
+      }
+    }
+
+    void connectToD1();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (storageMode === "local") {
+      setSaveStatus("local");
+      return;
+    }
+    if (storageMode !== "d1") return;
+
+    const timer = window.setTimeout(async () => {
+      let hadError = false;
+
+      for (const note of notes) {
+        if (savingNotesRef.current.has(note.id)) continue;
+
+        const signature = noteSignature(note);
+        const snapshot = syncedNotesRef.current.get(note.id);
+        if (snapshot?.signature === signature) continue;
+
+        savingNotesRef.current.add(note.id);
+        setSaveStatus("saving");
+
+        try {
+          const saved = snapshot
+            ? await updateRemoteNote(note, snapshot.revision)
+            : await createRemoteNote(note);
+
+          syncedNotesRef.current.set(note.id, {
+            revision: saved.revision,
+            signature: noteSignature(note),
+          });
+
+          setNotes((current) => current.map((item) => item.id === saved.id
+            ? { ...item, revision: saved.revision, createdAt: saved.createdAt, updatedAt: saved.updatedAt }
+            : item));
+        } catch (error) {
+          hadError = true;
+          if (error instanceof NotesApiError && error.code === "REVISION_CONFLICT") {
+            setSaveStatus("conflict");
+            setNotice("Save conflict: your local edit is retained. Compare it with the latest D1 revision before retrying.");
+          } else {
+            setSaveStatus("error");
+            setNotice("A note could not be synchronized. Your local edit is retained in this browser.");
+          }
+          break;
+        } finally {
+          savingNotesRef.current.delete(note.id);
+        }
+      }
+
+      if (!hadError) setSaveStatus("saved");
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [notes, storageMode]);
 
   useEffect(() => {
     try { localStorage.setItem("pentest-workspace.bookmarks.v1", JSON.stringify(bookmarks)); } catch { /* Browser storage is optional in this prototype. */ }
@@ -150,7 +299,7 @@ export default function App() {
         createNote();
       } else if (modifier && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        setNotice("Saved in this browser");
+        setNotice(storageMode === "d1" ? "Changes are saved automatically to D1." : "Changes are cached in this browser.");
       } else if (modifier && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         setSidebarTab("search");
@@ -252,7 +401,7 @@ export default function App() {
   function duplicateNote(id: string) {
     const note = notes.find((item) => item.id === id);
     if (!note) return;
-    const copy: NoteDocument = { ...note, id: `note-${crypto.randomUUID()}`, title: `Copy of ${note.title}`, updatedAt: new Date().toISOString() };
+    const copy: NoteDocument = { id: `note-${crypto.randomUUID()}`, title: `Copy of ${note.title}`, folderPath: note.folderPath, content: note.content, updatedAt: new Date().toISOString() };
     setNotes((current) => [...current, copy]);
     setOpenTabs((current) => [...current, copy.id]);
     setSelectedId(copy.id);
@@ -261,9 +410,19 @@ export default function App() {
     setNotice("Note duplicated");
   }
 
-  function deleteNote(id: string) {
+  async function deleteNote(id: string) {
     const note = notes.find((item) => item.id === id);
-    if (!note || !window.confirm(`Move "${note.title}" out of this local prototype vault?`)) return;
+    if (!note || !window.confirm(`Move "${note.title}" to the deleted items area?`)) return;
+    if (storageMode === "d1") {
+      try {
+        await deleteRemoteNote(id);
+        syncedNotesRef.current.delete(id);
+      } catch {
+        setSaveStatus("error");
+        setNotice("The note was not deleted remotely. It remains in the workspace.");
+        return;
+      }
+    }
     setNotes((current) => current.filter((item) => item.id !== id));
     setOpenTabs((current) => current.filter((item) => item !== id));
     setBookmarks((current) => current.filter((item) => item !== id));
@@ -272,7 +431,7 @@ export default function App() {
       setSelectedId(next?.id ?? "");
     }
     setContextMenu(null);
-    setNotice("Note removed from this browser");
+    setNotice(storageMode === "d1" ? "Note moved to deleted items." : "Note removed from this browser.");
   }
 
   function openSettings() {
@@ -483,7 +642,7 @@ export default function App() {
                     <strong>{selectedNote.title}</strong>
                   </div>
                   <div className="document-actions">
-                    <span className="document-updated"><Icon name="clock" size={12} /> Edited locally</span>
+                    <span className={`document-updated save-status-${saveStatus}`}><Icon name={saveStatus === "saved" ? "check" : saveStatus === "saving" || saveStatus === "connecting" ? "clock" : "alert"} size={12} /> {saveStatus === "saved" ? (storageMode === "d1" ? "Synced to D1" : "Saved locally") : saveStatus === "saving" ? "Saving…" : saveStatus === "connecting" ? "Connecting…" : saveStatus === "conflict" ? "Conflict" : saveStatus === "unavailable" ? "Storage unavailable" : "Local changes retained"}</span>
                     <button type="button" className={`mode-button ${editing ? "active" : ""}`} onClick={() => setEditing(true)}><Icon name="edit" size={13} /> Edit</button>
                     <button type="button" className={`mode-button ${!editing ? "active" : ""}`} onClick={() => setEditing(false)}><Icon name="eye" size={13} /> Read</button>
                   </div>
@@ -491,13 +650,10 @@ export default function App() {
 
                 {editing ? (
                   <div className="editor-input-wrap">
-                    <div className="editor-gutter" aria-hidden="true">1<br />2<br />3<br />4<br />5<br />6<br />7<br />8<br />9<br />10<br />11<br />12<br />13<br />14<br />15</div>
-                    <textarea
-                      className="markdown-editor"
+                    <MarkdownEditor
                       value={selectedNote.content}
-                      onChange={(event) => updateSelectedContent(event.target.value)}
-                      spellCheck
-                      aria-label="Markdown source editor"
+                      onChange={updateSelectedContent}
+                      theme={themeMode}
                     />
                   </div>
                 ) : (
@@ -593,7 +749,7 @@ export default function App() {
       </div>
 
       <footer className="statusbar">
-        <div className="status-left"><span className="status-indicator" /> <span>Personal vault</span><span className="status-separator">·</span><span>Local prototype</span></div>
+        <div className="status-left"><span className={`status-indicator ${storageMode === "d1" ? "is-cloud" : storageMode === "unavailable" ? "is-warning" : ""}`} /> <span>Personal vault</span><span className="status-separator">·</span><span>{storageMode === "d1" ? "Cloudflare D1" : storageMode === "local" ? "Browser cache" : storageMode === "connecting" ? "Connecting to storage" : "Storage unavailable"}</span></div>
         <div className="status-right">
           {selectedNote && <span>{countWords(selectedNote.content).toLocaleString()} words</span>}
           <span>Markdown</span>

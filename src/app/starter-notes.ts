@@ -4,6 +4,8 @@ export type NoteDocument = {
   folderPath: string;
   content: string;
   updatedAt: string;
+  revision?: number;
+  createdAt?: string;
 };
 
 export const starterNotes: NoteDocument[] = [
