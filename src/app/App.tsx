@@ -862,7 +862,6 @@ export default function App() {
                 updatedAt: new Date().toISOString(),
               };
               await createRemoteNote(recovered);
-              remoteById.set(recoveredId, recovered as PersistedNote);
             }
           } else if (remoteNote) {
             await updateRemoteNote(localNote, remoteNote.revision);
