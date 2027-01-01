@@ -61,14 +61,14 @@ function extractLinks(content: string): ParsedLink[] {
 }
 
 function splitFolderPath(path: string): string[] {
-  return path.split("/").map((part) => part.trim()).filter(Boolean);
+  return path.replaceAll("\\\\", "/").replace(/^\\/+|\\/+$/g, "").split("/").map((part) => part.trim());
 }
 
 export async function ensureFolderPath(database: D1Database, folderPath: string): Promise<void> {
   const parts = splitFolderPath(folderPath);
   if (parts.length === 0) return;
-  if (folderPath.length > 500 || parts.length > 20) {
-    throw new Error("Folder paths are limited to 500 characters and 20 levels.");
+  if (folderPath.length > 500 || parts.length > 20 || parts.some((part) => !part)) {
+    throw new Error("Folder paths are limited to 500 characters and 20 non-empty levels.");
   }
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [];
