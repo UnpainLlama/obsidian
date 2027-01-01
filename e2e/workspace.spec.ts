@@ -2,6 +2,12 @@ import { expect, test } from "@playwright/test";
 
 async function clearStartupRecovery(page: import("@playwright/test").Page) {
   const recovery = page.getByRole("dialog", { name: "Resolve local and server versions" });
+  const status = page.locator(".document-updated");
+  await expect.poll(async () => {
+    if (await recovery.isVisible().catch(() => false)) return true;
+    const value = await status.textContent().catch(() => "");
+    return /Synced to D1|Saved locally|Storage unavailable|Local changes retained/.test(value ?? "");
+  }).toBeTruthy();
   if (await recovery.isVisible().catch(() => false)) {
     await recovery.getByRole("button", { name: "Keep server versions" }).click();
     await expect(recovery).toBeHidden();
