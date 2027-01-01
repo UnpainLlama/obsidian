@@ -27,6 +27,24 @@ function invalidInput(message: string) {
   return Response.json({ error: "INVALID_NOTE", message }, { status: 400 });
 }
 
+function normalizeFolderPath(value: string): string | null {
+  if (!value || value.length > 500) return null;
+  let normalizedInput = value.split(String.fromCharCode(92)).join("/");
+  while (normalizedInput.startsWith("/")) normalizedInput = normalizedInput.slice(1);
+  while (normalizedInput.endsWith("/")) normalizedInput = normalizedInput.slice(0, -1);
+  const parts = normalizedInput.split("/").map((part) => part.trim());
+  if (!normalizedInput || parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
+  if (parts.some((part) =>
+    part === "." || part === ".." || part.length > 120 ||
+    part.split("").some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  )) return null;
+  const normalized = parts.join("/");
+  return normalized.length <= 500 ? normalized : null;
+}
+
 function readNoteInput(value: unknown): NoteInput | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -34,13 +52,13 @@ function readNoteInput(value: unknown): NoteInput | null {
   const folderPath = typeof record.folderPath === "string" ? record.folderPath.trim() : "";
   const content = typeof record.content === "string" ? record.content : "";
   const id = typeof record.id === "string" ? record.id.trim() : undefined;
+  const normalizedFolderPath = normalizeFolderPath(folderPath);
 
-  if (!title || title.length > 240) return null;
-  if (!folderPath || folderPath.length > 500) return null;
+  if (!title || title.length > 240 || !normalizedFolderPath) return null;
   if (content.length > 1_500_000) return null;
   if (id !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id))) return null;
 
-  return { id, title, folderPath, content };
+  return { id, title, folderPath: normalizedFolderPath, content };
 }
 
 async function getNote(database: NonNullable<WorkerEnvironment["DB"]>, id: string) {
@@ -53,12 +71,18 @@ async function getNote(database: NonNullable<WorkerEnvironment["DB"]>, id: strin
 notes.get("/", async (context) => {
   const database = context.env.DB;
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
-
-  const result = await database
-    .prepare("SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NULL ORDER BY folder_path COLLATE NOCASE, title COLLATE NOCASE")
-    .all<NoteRow>();
-
-  return context.json({ notes: (result.results ?? []).map(toNoteRecord) });
+  const cursor = context.req.query("cursor") ?? "";
+  if (cursor && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(cursor)) return context.json({ error: "INVALID_CURSOR" }, 400);
+  const result = await database.prepare(
+    "SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NULL AND (? = '' OR id > ?) ORDER BY id LIMIT 21",
+  ).bind(cursor, cursor).all<NoteRow>();
+  const rows = result.results ?? [];
+  const hasMore = rows.length > 20;
+  const page = rows.slice(0, 20);
+  return context.json({
+    notes: page.map(toNoteRecord),
+    nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+  });
 });
 
 notes.post("/", async (context) => {
@@ -94,6 +118,73 @@ notes.post("/", async (context) => {
   }
 
   return context.json({ note: toNoteRecord(saved) }, 201);
+});
+
+notes.get("/trash", async (context) => {
+  const database = context.env.DB;
+  if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const cursor = context.req.query("cursor") ?? "";
+  if (cursor && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(cursor)) return context.json({ error: "INVALID_CURSOR" }, 400);
+  const result = await database.prepare(
+    "SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NOT NULL AND (? = '' OR id < ?) ORDER BY id DESC LIMIT 21",
+  ).bind(cursor, cursor).all<NoteRow>();
+  const rows = result.results ?? [];
+  const hasMore = rows.length > 20;
+  const page = rows.slice(0, 20);
+  return context.json({
+    notes: page.map(toNoteRecord),
+    nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+  });
+});
+
+notes.post("/:id/restore", async (context) => {
+  const database = context.env.DB;
+  if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const id = context.req.param("id");
+  const now = new Date().toISOString();
+  const result = await database.prepare("UPDATE notes SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL").bind(now, id).run();
+  if (result.meta.changes !== 1) return context.json({ error: "TRASH_NOTE_NOT_FOUND" }, 404);
+  const saved = await getNote(database, id);
+  if (!saved) return context.json({ error: "NOTE_NOT_FOUND" }, 404);
+  try {
+    await ensureFolderPath(database, saved.folder_path);
+    await rebuildVaultIndexes(database);
+  } catch (error) {
+    console.error("Restored note index refresh failed", error);
+  }
+  return context.json({ note: toNoteRecord(saved) });
+});
+
+notes.post("/:id/revisions/:revision/restore", async (context) => {
+  const database = context.env.DB;
+  if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const id = context.req.param("id");
+  const revision = Number(context.req.param("revision"));
+  if (!Number.isInteger(revision) || revision < 1) return context.json({ error: "INVALID_REVISION" }, 400);
+  const current = await getNote(database, id);
+  if (!current) return context.json({ error: "NOTE_NOT_FOUND" }, 404);
+  const previous = await database.prepare("SELECT title, folder_path, content FROM note_revisions WHERE note_id = ? AND revision = ?")
+    .bind(id, revision).first<{ title: string; folder_path: string; content: string }>();
+  if (!previous) return context.json({ error: "REVISION_NOT_FOUND" }, 404);
+  const restoredPath = normalizeFolderPath(previous.folder_path);
+  if (!restoredPath) return context.json({ error: "INVALID_REVISION_FOLDER" }, 400);
+  const now = new Date().toISOString();
+  const results = await database.batch([
+    database.prepare("INSERT INTO note_revisions (id, note_id, revision, title, folder_path, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), id, current.revision, current.title, current.folder_path, current.content, now),
+    database.prepare("UPDATE notes SET title = ?, folder_path = ?, content = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL")
+      .bind(previous.title, restoredPath, previous.content, now, id, current.revision),
+  ]);
+  if ((results[1]?.meta.changes ?? 0) !== 1) return context.json({ error: "REVISION_CONFLICT" }, 409);
+  const saved = await getNote(database, id);
+  if (!saved) return context.json({ error: "NOTE_NOT_FOUND" }, 404);
+  try {
+    await ensureFolderPath(database, saved.folder_path);
+    await rebuildVaultIndexes(database);
+  } catch (error) {
+    console.error("Revision restore index refresh failed", error);
+  }
+  return context.json({ note: toNoteRecord(saved) });
 });
 
 notes.get("/:id", async (context) => {
@@ -183,7 +274,7 @@ notes.get("/:id/revisions", async (context) => {
 
   const id = context.req.param("id");
   const result = await database
-    .prepare("SELECT revision, title, folder_path AS folderPath, created_at AS createdAt FROM note_revisions WHERE note_id = ? ORDER BY revision DESC LIMIT 50")
+    .prepare("SELECT revision, title, folder_path AS folderPath, content, created_at AS createdAt FROM note_revisions WHERE note_id = ? ORDER BY revision DESC LIMIT 50")
     .bind(id)
     .all<{ revision: number; title: string; folderPath: string; createdAt: string }>();
 

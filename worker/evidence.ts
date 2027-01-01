@@ -491,12 +491,16 @@ evidence.post("/records/:id/attachments", async (context) => {
       },
     });
     if (!uploaded) return context.json({ error: "R2_UPLOAD_FAILED" }, 502);
-    await database.prepare(
-      "INSERT INTO attachments (id, evidence_id, original_filename, content_type, size_bytes, sha256, object_key, created_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-    ).bind(attachmentId, recordId, filename, contentType, value.size, sha256, objectKey, now).run();
+    const attached = await database.prepare(
+      "INSERT INTO attachments (id, evidence_id, original_filename, content_type, size_bytes, sha256, object_key, created_at, deleted_at) SELECT ?, id, ?, ?, ?, ?, ?, ?, NULL FROM evidence_records WHERE id = ? AND deleted_at IS NULL",
+    ).bind(attachmentId, filename, contentType, value.size, sha256, objectKey, now, recordId).run();
+    if (attached.meta.changes !== 1) throw new Error("EVIDENCE_RECORD_DELETED");
   } catch (error) {
     if (uploaded) {
       try { await bucket.delete(objectKey); } catch (cleanupError) { console.error("Orphaned R2 object cleanup failed", cleanupError); }
+    }
+    if (error instanceof Error && error.message === "EVIDENCE_RECORD_DELETED") {
+      return context.json({ error: "EVIDENCE_RECORD_NOT_FOUND" }, 404);
     }
     console.error("Evidence attachment upload failed", error);
     return context.json({ error: "ATTACHMENT_UPLOAD_FAILED", message: "The attachment could not be stored." }, 502);
@@ -520,7 +524,7 @@ evidence.get("/attachments/:id/download", async (context) => {
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   if (!bucket) return context.json({ error: "R2_NOT_CONFIGURED" }, 503);
   const attachment = await database.prepare(
-    "SELECT id, original_filename, content_type, size_bytes, sha256, object_key, created_at FROM attachments WHERE id = ? AND deleted_at IS NULL",
+    "SELECT a.id, a.original_filename, a.content_type, a.size_bytes, a.sha256, a.object_key, a.created_at FROM attachments a INNER JOIN evidence_records e ON e.id = a.evidence_id AND e.deleted_at IS NULL WHERE a.id = ? AND a.deleted_at IS NULL",
   ).bind(context.req.param("id")).first<AttachmentRow>();
   if (!attachment) return context.json({ error: "ATTACHMENT_NOT_FOUND" }, 404);
   const object = await bucket.get(attachment.object_key);
@@ -563,23 +567,27 @@ evidence.delete("/records/:id", async (context) => {
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
   if (!bucket) return context.json({ error: "R2_NOT_CONFIGURED" }, 503);
   const id = context.req.param("id");
-  const record = await database.prepare("SELECT id FROM evidence_records WHERE id = ? AND deleted_at IS NULL")
+  const record = await database.prepare("SELECT id FROM evidence_records WHERE id = ?")
     .bind(id).first<{ id: string }>();
   if (!record) return context.json({ error: "EVIDENCE_RECORD_NOT_FOUND" }, 404);
-  const found = await database.prepare("SELECT object_key FROM attachments WHERE evidence_id = ? AND deleted_at IS NULL")
+
+  // Tombstone the parent first. The upload endpoint conditionally inserts only
+  // while the parent is active, so this ordering prevents missed R2 objects.
+  const now = new Date().toISOString();
+  await database.prepare("UPDATE evidence_records SET deleted_at = COALESCE(deleted_at, ?), updated_at = ? WHERE id = ?")
+    .bind(now, now, id).run();
+
+  const found = await database.prepare("SELECT object_key FROM attachments WHERE evidence_id = ?")
     .bind(id).all<{ object_key: string }>();
   const keys = (found.results ?? []).map((row) => row.object_key);
   if (keys.length > 0) {
     try { await bucket.delete(keys); } catch (error) {
-      console.error("Evidence objects deletion failed", error);
-      return context.json({ error: "EVIDENCE_DELETE_FAILED" }, 502);
+      console.error("Evidence objects deletion failed; retry this delete to finish cleanup.", error);
+      return context.json({ error: "EVIDENCE_DELETE_FAILED", message: "The record is hidden. Retry deletion to finish removing its stored files." }, 502);
     }
   }
-  const now = new Date().toISOString();
-  await database.batch([
-    database.prepare("UPDATE attachments SET deleted_at = ? WHERE evidence_id = ? AND deleted_at IS NULL").bind(now, id),
-    database.prepare("UPDATE evidence_records SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL").bind(now, now, id),
-  ]);
+  await database.prepare("UPDATE attachments SET deleted_at = COALESCE(deleted_at, ?) WHERE evidence_id = ?")
+    .bind(now, id).run();
   return context.json({ ok: true, id });
 });
 

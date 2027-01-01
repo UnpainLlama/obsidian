@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSPropertie
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
 import { PentestWorkspace } from "./PentestWorkspace";
-import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
+import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, listTrashNotes, restoreTrashNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
-type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags" | "pentest";
+type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags" | "pentest" | "trash";
 type RightTab = "outline" | "backlinks" | "properties" | "evidence";
 type ThemeMode = "dark" | "light";
 type StorageMode = "connecting" | "d1" | "local" | "unavailable";
@@ -109,6 +109,9 @@ function ToolbarButton({
 
 export default function App() {
   const [notes, setNotes] = useState<NoteDocument[]>(() => readLocal(NOTES_KEY, starterNotes));
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
+  const [trashNotes, setTrashNotes] = useState<NoteDocument[]>([]);
   const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
   const [saveTrigger, setSaveTrigger] = useState(0);
@@ -145,6 +148,10 @@ export default function App() {
   const [splitMode, setSplitMode] = useState(false);
   const [secondaryId, setSecondaryId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const [recoveryLocal, setRecoveryLocal] = useState<NoteDocument[]>(() => readLocal(`${NOTES_KEY}.pre-d1-backup`, []));
+  const [recoveryRemote, setRecoveryRemote] = useState<NoteDocument[]>(() => readLocal(`${NOTES_KEY}.d1-conflict-copy`, []));
+  const [recoveryOpen, setRecoveryOpen] = useState<boolean>(() => { try { return Boolean(localStorage.getItem(`${NOTES_KEY}.pre-d1-backup`) || localStorage.getItem(`${NOTES_KEY}.d1-conflict-copy`)); } catch { return false; } });
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [mobilePanel, setMobilePanel] = useState(false);
   const commandInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -200,42 +207,93 @@ export default function App() {
     let active = true;
 
     async function connectToD1() {
+      if (recoveryOpen) return;
       try {
-        const cached = readLocal<NoteDocument[]>(NOTES_KEY, starterNotes);
+        let cached = notesRef.current;
         let remote = await listNotes();
-        await reindexVault();
+        let indexWarning = "";
+        try {
+          await reindexVault();
+        } catch (error) {
+          indexWarning = "Vault opened, but the search index could not be rebuilt within the safe D1 transaction limits. Existing indexes were preserved; search may be stale.";
+          console.warn("Vault index rebuild was skipped; the existing index remains available.", error);
+        }
 
+        // Read the latest React state after network I/O, not just the cache
+        // snapshot captured when the connection attempt began.
+        cached = notesRef.current;
         if (remote.length === 0) {
           const seed = cached.length > 0 ? cached : starterNotes;
-          for (const note of seed) {
-            await createRemoteNote(note);
-          }
+          for (const note of seed) await createRemoteNote(note);
           remote = await listNotes();
         } else {
           const remoteIds = new Set(remote.map((note) => note.id));
           const localOnly = cached.filter((note) => !remoteIds.has(note.id));
-          const overlappingChanges = cached.some((localNote) => {
-            const remoteNote = remote.find((candidate) => candidate.id === localNote.id);
-            return remoteNote && noteSignature(localNote) !== noteSignature(remoteNote);
-          });
-
-          if (overlappingChanges) {
-            try {
-              localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(cached));
-            } catch {
-              // The remote D1 copy remains authoritative; cache backup is best-effort.
-            }
-          }
-
-          for (const note of localOnly) {
-            await createRemoteNote(note);
-          }
+          for (const note of localOnly) await createRemoteNote(note);
           if (localOnly.length > 0) remote = await listNotes();
         }
 
         if (!active) return;
 
+        // Any remaining mismatch means a local edit raced the connection, or
+        // the browser and D1 already contained different versions. Keep the
+        // browser copy open and save both sides before allowing another sync.
+        cached = notesRef.current;
+        const remoteById = new Map(remote.map((note) => [note.id, note]));
+        const unresolvedLocal = cached.filter((localNote) => {
+          const remoteNote = remoteById.get(localNote.id);
+          return !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
+        });
+        if (unresolvedLocal.length > 0) {
+          let snapshotsSaved = true;
+          try {
+            localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(cached));
+            localStorage.setItem(`${NOTES_KEY}.d1-conflict-copy`, JSON.stringify(remote));
+          } catch {
+            snapshotsSaved = false;
+          }
+          setRecoveryLocal(cached);
+          setRecoveryRemote(remote);
+          setRecoveryOpen(true);
+          setNotes(cached);
+          setStorageMode(snapshotsSaved ? "local" : "unavailable");
+          setSaveStatus("error");
+          setNotice(snapshotsSaved
+            ? "Sync paused: local notes differ from the server. Both copies were preserved in this browser; review the recovery snapshots before reconnecting."
+            : "Sync paused: local notes differ from the server. The local copy remains open in this tab, but a recovery snapshot could not be saved. Do not reload or clear browser data.");
+          return;
+        }
+
         const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
+
+        // Sidebar requests above are also asynchronous. Check once more just
+        // before replacing React state so edits during those requests survive.
+        const latestLocal = notesRef.current;
+        const latestRemoteById = new Map(remote.map((note) => [note.id, note]));
+        const changedDuringSidebarLoad = latestLocal.some((localNote) => {
+          const remoteNote = latestRemoteById.get(localNote.id);
+          return !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
+        });
+        if (changedDuringSidebarLoad) {
+          let snapshotsSaved = true;
+          try {
+            localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(latestLocal));
+            localStorage.setItem(`${NOTES_KEY}.d1-conflict-copy`, JSON.stringify(remote));
+          } catch {
+            snapshotsSaved = false;
+          }
+          setRecoveryLocal(latestLocal);
+          setRecoveryRemote(remote);
+          setRecoveryOpen(true);
+          setNotes(latestLocal);
+          setStorageMode(snapshotsSaved ? "local" : "unavailable");
+          setSaveStatus("error");
+          setNotice(snapshotsSaved
+            ? "Sync paused: local notes changed while the server connection was opening. Both copies were preserved in this browser; review the recovery snapshots before reconnecting."
+            : "Sync paused: local notes changed while the server connection was opening. The local copy remains open in this tab, but a recovery snapshot could not be saved. Do not reload or clear browser data.");
+          return;
+        }
+
         syncedNotesRef.current = new Map(
           remote.map((note) => [note.id, {
             revision: note.revision,
@@ -254,6 +312,7 @@ export default function App() {
         });
         setStorageMode("d1");
         setSaveStatus("saved");
+        if (indexWarning) setNotice(indexWarning);
       } catch (error) {
         if (!active) return;
 
@@ -284,7 +343,7 @@ export default function App() {
       setSaveStatus("local");
       return;
     }
-    if (storageMode !== "d1") return;
+    if (storageMode !== "d1" || recoveryOpen) return;
 
     const timer = window.setTimeout(async () => {
       let hadError = false;
@@ -738,6 +797,116 @@ export default function App() {
     }
   }
 
+  async function openTrash() {
+    setSidebarTab("trash");
+    setLeftOpen(true);
+    setMobilePanel(true);
+    if (storageMode !== "d1") {
+      setNotice("Trash is available while connected to the private vault.");
+      return;
+    }
+    try {
+      setTrashNotes(await listTrashNotes());
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not load deleted notes.");
+    }
+  }
+
+  async function restoreFromTrash(id: string) {
+    try {
+      const restored = await restoreTrashNote(id);
+      setNotes((current) => [...current.filter((note) => note.id !== restored.id), restored]);
+      syncedNotesRef.current.set(restored.id, { revision: restored.revision, signature: noteSignature(restored) });
+      setTrashNotes((current) => current.filter((note) => note.id !== id));
+      setSelectedId(restored.id);
+      setOpenTabs((current) => current.includes(restored.id) ? current : [...current, restored.id]);
+      setNotice("Note restored from Trash.");
+      try {
+        const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
+        setFolderPaths(remoteFolders.map((folder) => folder.path));
+        setTags(remoteTags);
+        setVaultGraph(remoteGraph);
+      } catch { /* The note restore has already committed. */ }
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not restore this note.");
+    }
+  }
+
+  async function resolveRecovery(choice: "local" | "remote" | "both") {
+    if (recoveryBusy) return;
+    setRecoveryBusy(true);
+    try {
+      const local = recoveryLocal;
+      const remote = await listNotes();
+      const remoteById = new Map(remote.map((note) => [note.id, note]));
+
+      if (choice !== "remote") {
+        for (const localNote of local) {
+          const remoteNote = remoteById.get(localNote.id);
+          const differs = !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
+          if (!differs) continue;
+          if (choice === "both" && remoteNote) {
+            const digest = await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(`${localNote.id}\\0${noteSignature(localNote)}`),
+            );
+            const recoverySuffix = Array.from(new Uint8Array(digest).slice(0, 16))
+              .map((byte) => byte.toString(16).padStart(2, "0"))
+              .join("");
+            const recoveredId = `recovered-${recoverySuffix}`;
+            if (!remoteById.has(recoveredId)) {
+              const recovered: NoteDocument = {
+                ...localNote,
+                id: recoveredId,
+                title: `Recovered — ${localNote.title.replace(/^Recovered — /, "")}`,
+                updatedAt: new Date().toISOString(),
+              };
+              await createRemoteNote(recovered);
+            }
+          } else if (remoteNote) {
+            await updateRemoteNote(localNote, remoteNote.revision);
+          } else {
+            await createRemoteNote(localNote);
+          }
+        }
+      }
+
+      const [latest, remoteFolders, remoteTags, remoteGraph] = await Promise.all([
+        listNotes(), listFolders(), listTags(), getVaultGraph(),
+      ]);
+      syncedNotesRef.current = new Map(latest.map((note) => [note.id, {
+        revision: note.revision,
+        signature: noteSignature(note),
+      }]));
+      setNotes(latest);
+      setFolderPaths(remoteFolders.map((folder) => folder.path));
+      setTags(remoteTags);
+      setVaultGraph(remoteGraph);
+      setOpenTabs((current) => {
+        const valid = current.filter((id) => latest.some((note) => note.id === id));
+        return valid.length ? valid : (latest[0] ? [latest[0].id] : []);
+      });
+      setSelectedId((current) => latest.some((note) => note.id === current) ? current : (latest[0]?.id ?? ""));
+      localStorage.removeItem(`${NOTES_KEY}.pre-d1-backup`);
+      localStorage.removeItem(`${NOTES_KEY}.d1-conflict-copy`);
+      setRecoveryLocal([]);
+      setRecoveryRemote([]);
+      setRecoveryOpen(false);
+      setStorageMode("d1");
+      setSaveStatus("saved");
+      setNotice(choice === "local"
+        ? "Local versions were restored to D1. Sync is active again."
+        : choice === "both"
+          ? "Both versions were preserved. Local conflicts were saved as separate recovered notes."
+          : "Server versions retained. The local conflict snapshot was cleared.");
+    } catch (error) {
+      setSaveStatus("error");
+      setNotice(error instanceof NotesApiError ? error.message : "Recovery could not be completed. Both snapshots have been retained; retry without clearing browser storage.");
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+
   function openSettings() {
     setSettingsOpen(true);
     setContextMenu(null);
@@ -749,6 +918,11 @@ export default function App() {
     { label: "Search in vault", hint: "Ctrl Shift F", icon: "search" as IconName, action: () => { setSidebarTab("search"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open bookmarks", hint: "", icon: "bookmark" as IconName, action: () => { setSidebarTab("bookmarks"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open graph view", hint: "", icon: "graph" as IconName, action: () => { setSidebarTab("graph"); setLeftOpen(true); setCommandOpen(false); } },
+    { label: "Open Pentest workspace", hint: "", icon: "shield" as IconName, action: () => { setSidebarTab("pentest"); setCommandOpen(false); } },
+    { label: "Create new folder", hint: "", icon: "folder" as IconName, action: () => { void createFolder(); setCommandOpen(false); } },
+    { label: "Toggle current note bookmark", hint: "", icon: "star" as IconName, action: () => { if (selectedNote) toggleBookmark(selectedNote.id); setCommandOpen(false); } },
+    { label: "Open Trash", hint: "", icon: "trash" as IconName, action: () => { void openTrash(); setCommandOpen(false); } },
+    { label: "Rebuild search index", hint: "", icon: "refresh" as IconName, action: async () => { setCommandOpen(false); if (storageMode !== "d1") { setNotice("Connect to D1 before rebuilding the search index."); return; } try { await reindexVault(); const [nextTags,nextGraph] = await Promise.all([listTags(),getVaultGraph()]); setTags(nextTags); setVaultGraph(nextGraph); setNotice("Search, tags and link indexes rebuilt."); } catch (error) { setNotice(error instanceof NotesApiError ? error.message : "Index rebuild failed."); } } },
     { label: "Toggle left sidebar", hint: "", icon: "panelLeft" as IconName, action: () => { setLeftOpen((value) => !value); setCommandOpen(false); } },
     { label: "Toggle right sidebar", hint: "", icon: "panelRight" as IconName, action: () => { setRightOpen((value) => !value); setCommandOpen(false); } },
     { label: "Toggle reading / editing", hint: "", icon: "edit" as IconName, action: () => { setEditing((value) => !value); setCommandOpen(false); } },
@@ -842,6 +1016,7 @@ export default function App() {
             <ToolbarButton label="Pentest workspace" icon="target" active={sidebarTab === "pentest"} onClick={() => { setSidebarTab("pentest"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Bookmarks" icon="bookmark" active={sidebarTab === "bookmarks"} onClick={() => { setSidebarTab("bookmarks"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Tags" icon="tag" active={sidebarTab === "tags"} onClick={() => { setSidebarTab("tags"); setLeftOpen(true); setMobilePanel(true); }} />
+            <ToolbarButton label="Trash" icon="trash" active={sidebarTab === "trash"} onClick={() => void openTrash()} />
           </div>
           <div className="ribbon-bottom">
             <ToolbarButton label="Settings" icon="settings" onClick={openSettings} />
@@ -850,7 +1025,7 @@ export default function App() {
 
         <aside className="left-sidebar" aria-label="Navigation panel">
           <div className="sidebar-topline">
-            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : sidebarTab === "pentest" ? "PENTEST WORKSPACE" : "BOOKMARKS"}</span>
+            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : sidebarTab === "pentest" ? "PENTEST WORKSPACE" : sidebarTab === "trash" ? "TRASH" : "BOOKMARKS"}</span>
             <div>
               {sidebarTab === "files" && <><ToolbarButton label="New folder" icon="folder" onClick={() => createFolder()} /><ToolbarButton label="New note" icon="filePlus" onClick={() => createNote()} /></>}
               <ToolbarButton label="Collapse sidebar" icon="panelLeftClose" onClick={() => { setLeftOpen(false); setMobilePanel(false); }} />
@@ -884,6 +1059,27 @@ export default function App() {
                 </button>
               ))}
               {visibleNotes.length === 0 && <div className="panel-empty">No matching notes.</div>}
+            </div>
+          )}
+
+          {sidebarTab === "trash" && (
+            <div className="sidebar-content">
+              <div className="panel-section-heading">DELETED NOTES · {trashNotes.length}</div>
+              {storageMode !== "d1" ? (
+                <div className="panel-empty">Connect to the private vault to view and restore deleted notes.</div>
+              ) : (
+                <>
+                  <div className="search-summary">Restore a note to return it to its original folder.</div>
+                  {trashNotes.map((note) => (
+                    <div className="bookmark-row" key={note.id}>
+                      <Icon name="trash" size={13} />
+                      <span><strong>{note.title}</strong><small>{note.folderPath} · {new Date(note.updatedAt).toLocaleString()}</small></span>
+                      <button type="button" className="subtle-button" onClick={() => void restoreFromTrash(note.id)} title="Restore note"><Icon name="refresh" size={13} /></button>
+                    </div>
+                  ))}
+                  {trashNotes.length === 0 && <div className="panel-empty">Trash is empty.</div>}
+                </>
+              )}
             </div>
           )}
 
@@ -1163,6 +1359,39 @@ export default function App() {
       </footer>
 
       {notice && <div className="toast-message" role="status">{notice}</div>}
+
+      {recoveryOpen && (
+        <div className="modal-backdrop recovery-backdrop" role="presentation">
+          <section className="recovery-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+            <div className="recovery-eyebrow"><Icon name="shield" size={14} /> SYNC SAFETY</div>
+            <h2 id="recovery-title">Resolve local and server versions</h2>
+            <p>The browser cache and D1 contain different note versions. Automatic synchronization is paused so neither copy is overwritten.</p>
+            <div className="recovery-counts">
+              <div><strong>{recoveryLocal.length}</strong><span>Local snapshot notes</span></div>
+              <div><strong>{recoveryRemote.length}</strong><span>Server snapshot notes</span></div>
+              <div><strong>{recoveryLocal.filter((note) => {
+                const server = recoveryRemote.find((item) => item.id === note.id);
+                return !server || noteSignature(note) !== noteSignature(server);
+              }).length}</strong><span>Conflicting local notes</span></div>
+            </div>
+            <div className="recovery-preview">
+              {recoveryLocal.filter((note) => {
+                const server = recoveryRemote.find((item) => item.id === note.id);
+                return !server || noteSignature(note) !== noteSignature(server);
+              }).slice(0, 6).map((note) => {
+                const server = recoveryRemote.find((item) => item.id === note.id);
+                return <article key={note.id}><strong>{note.title}</strong><small>{note.folderPath || "Vault root"} · {server ? "Different server version exists" : "Local-only note"}</small></article>;
+              })}
+            </div>
+            <div className="recovery-actions">
+              <button type="button" className="recovery-primary" disabled={recoveryBusy} onClick={() => void resolveRecovery("both")}>Keep both copies</button>
+              <button type="button" disabled={recoveryBusy} onClick={() => void resolveRecovery("local")}>Keep local versions</button>
+              <button type="button" disabled={recoveryBusy} onClick={() => void resolveRecovery("remote")}>Keep server versions</button>
+            </div>
+            <small className="recovery-footnote">{recoveryBusy ? "Applying your choice and rebuilding the sync baseline…" : "Your snapshots remain in this browser until a choice completes successfully. Do not clear site data while this screen is open."}</small>
+          </section>
+        </div>
+      )}
 
       {commandOpen && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false); }}>

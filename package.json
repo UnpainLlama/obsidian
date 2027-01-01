@@ -18,24 +18,31 @@
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
     "test:smoke": "node scripts/smoke-d1.mjs",
-    "r2:create": "wrangler r2 bucket create obsidian-evidence"
+    "r2:create": "wrangler r2 bucket create obsidian-evidence",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "6.5.3",
     "@uiw/react-codemirror": "4.25.20",
-    "hono": "4.11.1",
+    "hono": "4.13.28",
     "react": "19.2.1",
     "react-dom": "19.2.1",
     "@codemirror/view": "6.44.5"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.52.1",
+    "@cloudflare/vite-plugin": "1.72.4",
     "@types/node": "24.10.1",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
     "typescript": "5.9.3",
     "vite": "^7.0.0",
-    "wrangler": "4.177.0"
+    "wrangler": "4.177.0",
+    "@playwright/test": "1.66.1"
+  },
+  "overrides": {
+    "sharp": "0.35.6",
+    "undici": "7.30.5",
+    "ws": "8.23.4"
   }
 }

@@ -31,24 +31,24 @@ This is a **single-user application** for one owner. Do not add public registrat
 - Engagement-scoped asset inventory with explicit in-scope / out-of-scope / needs-review status
 - Observation tracking, remediation actions and reusable test-case library with visible run history
 - Finding-to-asset relationships with engagement-scope validation
-- Saved Bases filters across assets, findings, observations and remediation; draggable Canvas cards and labeled connections
+- Saved Bases filters across assets, findings, observations and remediation; Canvas cards with persistent drag, pan, zoom, editing and labeled connections
 - Per-engagement Markdown reports and structured JSON/CSV exports
 - Markdown file/folder import as new notes, without overwriting existing notes
-- Versioned whole-vault JSON backup with additive no-overwrite restore (R2 attachment bytes are kept separate)
+- Versioned whole-vault JSON backup with atomic additive no-overwrite restore and attachment metadata (R2 bytes are kept separate)
 - R2 evidence uploads with a 25 MiB allowlist, SHA-256 metadata and authenticated downloads
-- Optimistic revision checks and note revision snapshots
+- Optimistic revision checks, restorable note revisions and a visible Trash with note recovery
 - Single-owner Cloudflare Access verification
 - Local loopback-only development bypass
 - Wrangler D1 migration and setup scripts
 
-Vault JSON backup/restore now includes notes, folders, revisions and structured D1 assessment metadata; R2 attachment bytes still require an independent bucket backup. The Canvas currently persists cards and edges but does not yet have a full freeform drag/zoom editor. Bases currently support saved typed views and basic asset filtering, not formulas or a full query builder. Full vault import/restore, background sync and conflict-resolution UI, integrations, formal security audit, CSP review, a11y/performance work and production operations remain outstanding.
+Vault JSON backup/restore includes notes, folders, revisions, structured assessment data and attachment metadata; R2 attachment bytes still require an independent bucket backup. Restore uses a bounded D1 batch and fails as a unit if referenced records are invalid. Canvas now supports freeform card movement, background panning, wheel/button zoom, persistent viewport state, card editing and deletion. Bases remain saved typed views with basic resource filters rather than a formula/query builder. Sync conflicts now open an explicit recovery flow to keep local versions, keep server versions, or keep both as separate recovered notes; background sync remains out of scope. Production R2 binary backup, advanced Base queries, full settings/templates, integration framework, independent security review, rate limiting, encryption, cross-browser/accessibility/performance work and production operations remain outstanding.
 
 ## Local setup
 
 Requires Node.js 22.12+.
 
 ```sh
-npm install
+npm ci
 cp .dev.vars.example .dev.vars
 npm run db:migrate:local
 npm run dev
@@ -58,7 +58,7 @@ The local Access bypass works only for loopback hosts when `ALLOW_LOCAL_DEV=true
 
 ## Offline behavior
 
-The app is installable as a PWA. Its service worker caches the app shell and static build assets only. It never caches `/api/` responses, authentication tokens or evidence files. The current editor keeps its existing browser cache fallback and optimistic-revision sync behavior; this is not a full offline-first sync engine.
+The app is installable as a PWA. Its service worker caches the app shell and static build assets only. It never caches `/api/` responses, authentication tokens or evidence files. The editor keeps a browser cache fallback and optimistic-revision sync behavior. If the cached vault differs from D1 at startup, synchronization pauses and presents local/server snapshots for review. The owner can keep local versions, keep the server versions, or keep both as separate recovered notes. Snapshots remain in browser storage until the selected recovery completes.
 
 ## Remote D1 setup
 
@@ -77,13 +77,23 @@ Create the private R2 bucket with `npm run r2:create` before production deployme
 ## Validation and deployment
 
 ```sh
+npm ci
 npm run typecheck
 npm run build
+npm run test:smoke
+npm run test:e2e
 npm run deploy
 ```
+
+CI audits the resolved npm dependency tree, applies local D1 migrations, typechecks, builds, exercises the Worker/D1/R2 API and runs Chromium browser regression tests. Browser tests require Chromium (`npx playwright install chromium`).
 
 Do not deploy with the placeholder D1 UUID or without the Cloudflare Access owner gate configured.
 
 ## Migration of this project
 
 The completed implementation will later replace the existing application in `UnpainLlama/noodlebin`. Noodlebin is used only as a reference for its Cloudflare environment; its old application code and functionality are not retained.
+
+
+## Noodlebin replacement preparation
+
+The one-shot source replacement, runtime preparation, staging gates, cutover and rollback procedure are documented in [the Noodlebin replacement plan](docs/migration/noodlebin-replacement-plan.md). No legacy data importer is part of the agreed cutover. This preparation branch does not change production routing or legacy data.

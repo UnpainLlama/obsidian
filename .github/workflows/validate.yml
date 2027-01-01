@@ -1,5 +1,8 @@
 name: Validate application
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -9,14 +12,19 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Audit locked dependencies
+        run: npm audit --audit-level=high
       - name: Apply local D1 migrations
         run: npm run db:migrate:local
       - name: Typecheck
@@ -27,3 +35,7 @@ jobs:
         run: cp .dev.vars.example .dev.vars
       - name: Exercise D1 API
         run: npm run test:smoke
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Run browser regression tests
+        run: npm run test:e2e

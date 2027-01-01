@@ -23,12 +23,20 @@ folders.use("*", async (context, next) => {
 });
 
 function normalizePath(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const parts = value.replace(/\\/g, "/").split("/").map((part) => part.trim()).filter(Boolean);
-  if (parts.length === 0 || parts.length > 20) return null;
-  if (parts.some((part) => part === "." || part === ".." || part.length > 120 || /[%_]/.test(part))) return null;
-  const path = parts.join("/");
-  return path.length <= 500 ? path : null;
+  if (typeof value !== "string" || value.length > 500) return null;
+  let normalizedInput = value.split(String.fromCharCode(92)).join("/");
+  while (normalizedInput.startsWith("/")) normalizedInput = normalizedInput.slice(1);
+  while (normalizedInput.endsWith("/")) normalizedInput = normalizedInput.slice(0, -1);
+  const parts = normalizedInput.split("/").map((part) => part.trim());
+  if (!normalizedInput || parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
+  if (parts.some((part) =>
+    part === "." || part === ".." || part.length > 120 ||
+    part.split("").some((character) => {
+      const code = character.charCodeAt(0);
+      return code < 32 || code === 127;
+    })
+  )) return null;
+  return parts.join("/");
 }
 
 function folderStatements(database: D1Database, path: string, now: string): D1PreparedStatement[] {
@@ -82,9 +90,7 @@ folders.post("/", async (context) => {
 
   const now = new Date().toISOString();
   const statements = folderStatements(database, path, now);
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
-  }
+  await database.batch(statements);
   const rows = await listFolderRows(database);
   const folder = rows.find((row) => row.path === path);
   return context.json({ folder: folder ? {
@@ -153,8 +159,19 @@ folders.patch("/", async (context) => {
     );
   }
 
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
+  const bindingCount = (newParent ? newParent.split("/").length * 5 : 0) + 4 + 6 + subtree.length * 5;
+  const statementCount = statements.length;
+  if (bindingCount > 4500 || statementCount > 2000) {
+    return context.json({
+      error: "FOLDER_MOVE_TOO_LARGE",
+      message: "This folder tree is too large for one safe atomic move. No changes were made; split the move into smaller subfolders.",
+    }, 413);
+  }
+  try {
+    await database.batch(statements);
+  } catch (error) {
+    console.error("Atomic folder move rolled back", error);
+    return context.json({ error: "FOLDER_MOVE_FAILED", message: "The folder move was rolled back. No partial move was committed." }, 400);
   }
 
   try { await rebuildVaultIndexes(database); } catch (error) { console.error("Folder move index refresh failed", error); }

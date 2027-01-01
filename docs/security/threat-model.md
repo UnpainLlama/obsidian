@@ -25,7 +25,7 @@ The application is single-owner. There is no public registration, tenant, team o
 | Threat | Current control | Residual risk |
 |---|---|---|
 | Unauthorized access to notes/findings/evidence | Cloudflare Access JWT validation and exact owner-email match on API routers | Misconfigured Access, compromised owner identity, stolen browser session or incorrect production secrets can still grant access |
-| Cross-origin browser use | No credentialed cross-origin API enablement; API security headers and same-origin resource policy | Static asset CSP/headers still need deployment-level configuration and browser verification |
+| Cross-origin browser use | No credentialed cross-origin API enablement; same-origin mutation checks; API security headers; static `_headers` CSP and `nosniff` policy | Confirm headers are served by the final Cloudflare Worker/asset route and test the deployed hostname |
 | Evidence content-type spoofing | Extension/MIME allowlist, signature checks for common binary formats, nosniff, attachment-only disposition | Text formats may contain secrets or harmful content for downstream tools; signature checks are not malware scanning |
 | Public evidence exposure | Private R2 binding and authenticated Worker downloads | A separately configured public custom domain or public bucket policy could bypass the application |
 | Request forgery / cache leakage | No credentialed CORS, private no-store API responses, no API service-worker caching | Same-origin XSS could still act with the owner's active session |
@@ -48,9 +48,9 @@ The application is single-owner. There is no public registration, tenant, team o
 ## Explicitly not yet completed
 
 - Independent security review / penetration test of this application.
-- Formal CSP and response-header policy for static asset responses and the deployed hostname.
+- Verify the committed static `_headers` CSP and response-header policy is honored by the final Worker/asset route and deployed hostname.
 - Content scanning/quarantine for uploaded evidence.
 - Application-level encryption or customer-managed keys for R2/D1.
 - Rate limiting, alerting and tested retention/deletion policies.
 - Automated encrypted R2 backup, D1 PITR configuration review and a restore drill.
-- Browser E2E, accessibility and cross-browser security testing.
+- Chromium Playwright smoke/regression tests now cover workspace navigation, settings, Canvas and sync-conflict recovery; accessibility audits, cross-browser coverage and broader UI/security regression coverage remain.

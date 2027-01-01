@@ -60,7 +60,7 @@ export type VaultGraph = {
   edges: GraphEdge[];
 };
 
-type NoteListResponse = { notes: PersistedNote[] };
+type NoteListResponse = { notes: PersistedNote[]; nextCursor?: string | null };
 type NoteResponse = { note: PersistedNote };
 
 export class NotesApiError extends Error {
@@ -79,12 +79,17 @@ export class NotesApiError extends Error {
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const requestBody = init?.body ?? (["POST", "PUT", "PATCH"].includes(method) ? "{}" : undefined);
   try {
     response = await fetch(url, {
       ...init,
+      method,
+      body: requestBody,
       headers: {
         Accept: "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(requestBody !== undefined && !isFormData ? { "Content-Type": "application/json" } : {}),
         ...init?.headers,
       },
     });
@@ -104,9 +109,21 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+async function listAllNotePages(path: string): Promise<PersistedNote[]> {
+  const notes: PersistedNote[] = [];
+  let cursor: string | null = null;
+  do {
+    const query: string = cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+    const result: NoteListResponse = await request<NoteListResponse>(path + query);
+    notes.push(...result.notes);
+    cursor = result.nextCursor ?? null;
+  } while (cursor !== null);
+  return notes;
+}
+
 export async function listNotes(): Promise<PersistedNote[]> {
-  const result = await request<NoteListResponse>("/api/notes");
-  return result.notes;
+  const notes = await listAllNotePages("/api/notes");
+  return notes.sort((a, b) => a.folderPath.localeCompare(b.folderPath) || a.title.localeCompare(b.title));
 }
 
 export async function createNote(note: NoteDocument): Promise<PersistedNote> {
@@ -133,6 +150,15 @@ export async function updateNote(note: NoteDocument, expectedRevision: number): 
 
 export async function deleteNote(id: string): Promise<void> {
   await request<{ ok: true }>(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function listTrashNotes(): Promise<PersistedNote[]> {
+  return listAllNotePages("/api/notes/trash");
+}
+
+export async function restoreTrashNote(id: string): Promise<PersistedNote> {
+  const result = await request<NoteResponse>(`/api/notes/${encodeURIComponent(id)}/restore`, { method: "POST" });
+  return result.note;
 }
 
 export async function listFolders(): Promise<VaultFolder[]> {
