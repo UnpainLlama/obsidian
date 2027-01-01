@@ -183,3 +183,168 @@ export async function getNoteLinks(id: string): Promise<NoteLinks> {
 export async function getVaultGraph(): Promise<VaultGraph> {
   return request<VaultGraph>("/api/vault/graph");
 }
+
+
+export type PentestEngagement = {
+  id: string;
+  name: string;
+  scopeSummary: string;
+  status: "planning" | "active" | "completed" | "archived";
+  startDate: string | null;
+  endDate: string | null;
+  createdAt: string;
+  updatedAt: string;
+  findingCount: number;
+};
+
+export type PentestFinding = {
+  id: string;
+  engagementId: string | null;
+  noteId: string | null;
+  title: string;
+  severity: "info" | "low" | "medium" | "high" | "critical";
+  status: "open" | "confirmed" | "remediation" | "resolved" | "false_positive";
+  target: string;
+  summary: string;
+  impact: string;
+  remediation: string;
+  createdAt: string;
+  updatedAt: string;
+  evidenceCount: number;
+};
+
+export type EvidenceAttachment = {
+  id: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+};
+
+export type EvidenceRecord = {
+  id: string;
+  findingId: string | null;
+  noteId: string | null;
+  title: string;
+  description: string;
+  evidenceType: "screenshot" | "request-response" | "command-output" | "log" | "document" | "file" | "other";
+  capturedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  attachments: EvidenceAttachment[];
+};
+
+async function requestEvidence<T>(url: string, init?: RequestInit): Promise<T> {
+  return request<T>(url, init);
+}
+
+export async function listEngagements(): Promise<PentestEngagement[]> {
+  const result = await requestEvidence<{ engagements: PentestEngagement[] }>("/api/evidence/engagements");
+  return result.engagements;
+}
+
+export async function createEngagement(input: {
+  name: string;
+  scopeSummary: string;
+  status?: PentestEngagement["status"];
+}): Promise<PentestEngagement> {
+  const result = await requestEvidence<{ engagement: PentestEngagement }>("/api/evidence/engagements", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return result.engagement;
+}
+
+export async function listFindings(filters: { noteId?: string; engagementId?: string } = {}): Promise<PentestFinding[]> {
+  const params = new URLSearchParams();
+  if (filters.noteId) params.set("noteId", filters.noteId);
+  if (filters.engagementId) params.set("engagementId", filters.engagementId);
+  const result = await requestEvidence<{ findings: PentestFinding[] }>(`/api/evidence/findings?${params.toString()}`);
+  return result.findings;
+}
+
+export async function createFinding(input: {
+  engagementId?: string | null;
+  noteId?: string | null;
+  title: string;
+  severity?: PentestFinding["severity"];
+  target?: string;
+  summary?: string;
+  impact?: string;
+  remediation?: string;
+}): Promise<PentestFinding> {
+  const result = await requestEvidence<{ finding: PentestFinding }>("/api/evidence/findings", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return result.finding;
+}
+
+export async function updateFinding(id: string, input: {
+  status?: PentestFinding["status"];
+  severity?: PentestFinding["severity"];
+}): Promise<void> {
+  await requestEvidence<{ ok: true }>(`/api/evidence/findings/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function listEvidenceRecords(filters: { noteId?: string; findingId?: string }): Promise<EvidenceRecord[]> {
+  const params = new URLSearchParams();
+  if (filters.noteId) params.set("noteId", filters.noteId);
+  if (filters.findingId) params.set("findingId", filters.findingId);
+  const result = await requestEvidence<{ records: EvidenceRecord[] }>(`/api/evidence/records?${params.toString()}`);
+  return result.records;
+}
+
+export async function createEvidenceRecord(input: {
+  findingId?: string | null;
+  noteId?: string | null;
+  title: string;
+  description?: string;
+  evidenceType?: EvidenceRecord["evidenceType"];
+}): Promise<EvidenceRecord> {
+  const result = await requestEvidence<{ record: EvidenceRecord }>("/api/evidence/records", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return result.record;
+}
+
+export async function uploadEvidenceAttachment(recordId: string, file: File): Promise<EvidenceAttachment> {
+  const form = new FormData();
+  form.set("file", file, file.name);
+  let response: Response;
+  try {
+    response = await fetch(`/api/evidence/records/${encodeURIComponent(recordId)}/attachments`, {
+      method: "POST",
+      body: form,
+      headers: { Accept: "application/json" },
+    });
+  } catch (error) {
+    throw new NotesApiError(0, "NETWORK_ERROR", error instanceof Error ? error.message : "Upload request failed.");
+  }
+  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new NotesApiError(
+      response.status,
+      typeof body.error === "string" ? body.error : "UPLOAD_FAILED",
+      typeof body.message === "string" ? body.message : `Upload failed with HTTP ${response.status}.`,
+    );
+  }
+  return body.attachment as EvidenceAttachment;
+}
+
+export async function deleteEvidenceAttachment(id: string): Promise<void> {
+  await requestEvidence<{ ok: true }>(`/api/evidence/attachments/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function deleteEvidenceRecord(id: string): Promise<void> {
+  await requestEvidence<{ ok: true }>(`/api/evidence/records/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function evidenceDownloadUrl(id: string): string {
+  return `/api/evidence/attachments/${encodeURIComponent(id)}/download`;
+}
