@@ -17,7 +17,8 @@
     "db:migrate:remote": "wrangler d1 migrations apply obsidian-vault --remote",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
-    "test:smoke": "node scripts/smoke-d1.mjs"
+    "test:smoke": "node scripts/smoke-d1.mjs",
+    "r2:create": "wrangler r2 bucket create obsidian-evidence"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "6.5.3",

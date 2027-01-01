@@ -15,7 +15,7 @@ The work is staged so each layer can be reviewed before the next one is built. S
 11. Canvas workspace.
 12. Bases and structured views.
 13. Productivity tools, templates, command palette and settings.
-14. R2 attachments and evidence storage.
+14. R2 attachments and initial engagement/finding/evidence workflows (implemented); advanced evidence handling remains.
 15. Pentesting modules: engagements, scope, assets, hosts, observations, findings, evidence and remediation.
 16. Offline-first PWA and synchronization.
 17. Import, export and report generation.

@@ -2,13 +2,17 @@
 
 ## Data model
 
-The first migration creates:
+The versioned migrations create:
 - `notes`: the owner's Markdown notes and folder paths
 - `note_revisions`: immutable snapshots captured before each successful update
 - `folders`: persistent hierarchical folder paths, including empty folders
 - `tags` and `note_tags`: normalized Markdown hashtag metadata
 - `note_links`: resolved and unresolved wiki-link relationships
 - `note_search`: an FTS5 index over note titles, paths, and Markdown content
+- `engagements`: authorized assessment scope and lifecycle metadata
+- `findings`: severity, state, affected target, impact and remediation notes
+- `evidence_records`: evidence descriptions linked to notes and/or findings
+- `attachments`: filename, media type, size, SHA-256 and private R2 object key
 
 There are deliberately no user, organization, membership, team, or tenant tables.
 
@@ -41,6 +45,29 @@ npm run db:migrate:remote
 
 The placeholder UUID is only for local development. Do not deploy it.
 
+## R2 evidence storage
+
+The Worker binds the private `obsidian-evidence` R2 bucket as `EVIDENCE_BUCKET`. Local `wrangler dev` uses local R2 storage by default, so the CI smoke test does not require a real Cloudflare bucket. The binding is already declared in `wrangler.jsonc`.
+
+For a real Cloudflare environment, create the bucket before deploying:
+
+```sh
+npm run r2:create
+npx wrangler r2 bucket list
+```
+
+The configured bucket name is `obsidian-evidence`. R2 buckets are private unless public access is explicitly enabled; do not enable a public bucket domain or expose object keys. Files are served only through the authenticated Worker download route.
+
+Upload policy:
+- Maximum file size: 25 MiB.
+- Accepted formats: PNG, JPEG, WebP, GIF, PDF, TXT, LOG, Markdown, CSV, JSON, XML, HAR, PCAP, PCAPNG and ZIP.
+- Executable and active web formats such as HTML, SVG, JavaScript and EXE are not accepted.
+- Image, PDF and ZIP uploads receive basic file-signature checks in addition to extension/MIME validation.
+- The Worker computes and stores SHA-256. Downloads include the digest, use attachment disposition, `nosniff` and `private, no-store` caching.
+- Attachments are never returned through a public object URL. Deletion removes the R2 object and soft-deletes its D1 metadata.
+
+There is no application-level client-side encryption. Treat stored evidence as sensitive assessment data: redact credentials, session cookies, API keys and personal data before upload, and do not store raw secrets.
+
 ## Single-owner production access
 
 Protect the site's hostname with a Cloudflare Access self-hosted application. Configure an Allow policy for the one owner's email address. The Worker independently validates the Access JWT signature, issuer, audience, expiry, and email claim before any notes API request is accepted.
@@ -70,6 +97,14 @@ Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not co
 - `GET /api/vault/tags`: list tags and note counts
 - `GET /api/vault/notes/:id/links`: outgoing links and backlinks
 - `GET /api/vault/graph`: graph nodes and resolved edges
+- `GET|POST /api/evidence/engagements`: list and create assessment engagements
+- `GET|POST /api/evidence/findings`: list and create findings
+- `PATCH /api/evidence/findings/:id`: update finding severity/state
+- `GET|POST /api/evidence/records`: list and create evidence entries
+- `POST /api/evidence/records/:id/attachments`: upload an attachment to R2
+- `GET /api/evidence/attachments/:id/download`: authenticated file download
+- `DELETE /api/evidence/attachments/:id`: delete one R2 object
+- `DELETE /api/evidence/records/:id`: delete an evidence entry and its R2 objects
 
 Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. The client retains its unsaved local version rather than silently overwriting either copy.
 
@@ -82,13 +117,13 @@ The UI starts with a local cache so the editor can render immediately. After the
 - Content edits are debounced and sent with the last known revision.
 - Failed syncs and revision conflicts are surfaced in the status bar.
 
-Write operations rebuild the derived search, tag, and wiki-link indexes. Markdown hashtags such as `#recon` are normalized for filtering. Wiki links use `[[Note title]]` or `[[Folder/Note title]]`; links are resolved when the target exists and retained as unresolved relationships until it does. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
+Write operations rebuild the derived search, tag, and wiki-link indexes. Evidence is created in the right-hand Evidence panel: optionally create an engagement, create a finding linked to the current note, select that finding, then attach a file. Each upload creates an evidence record and stores the bytes in R2 while D1 retains the metadata and integrity digest. Markdown hashtags such as `#recon` are normalized for filtering. Wiki links use `[[Note title]]` or `[[Folder/Note title]]`; links are resolved when the target exists and retained as unresolved relationships until it does. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
 
 The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
 
 ## Automated smoke test
 
-The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker and exercises the vault API. The smoke test verifies note CRUD, nested folder creation and moves, FTS5 content search, Markdown tag indexing, wiki-link resolution, backlinks, graph edges, revision snapshots, stale revision rejection, soft deletion, and empty-folder cleanup:
+The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker with local D1 and R2 bindings. The smoke test verifies note CRUD, nested folders, FTS5 search, tags, wiki links, backlinks, graph edges, revision snapshots, stale-revision rejection, engagement and finding creation, evidence metadata, R2 upload/download, SHA-256 integrity, safe download headers, object deletion and empty-folder cleanup:
 
 ```sh
 cp .dev.vars.example .dev.vars

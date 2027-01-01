@@ -11,7 +11,8 @@ This is a **single-user application** for one owner. Do not add public registrat
 - React + TypeScript + Vite
 - CodeMirror 6 with Markdown language support
 - Hono API on Cloudflare Workers
-- Cloudflare D1 for notes, revision snapshots, hierarchical folders and derived indexes
+- Cloudflare D1 for notes, revisions, folders, findings and evidence metadata
+- Private Cloudflare R2 for evidence attachments and screenshots
 - Browser localStorage as a temporary cache/fallback
 - Cloudflare Access JWT validation for the one owner
 
@@ -25,12 +26,14 @@ This is a **single-user application** for one owner. Do not add public registrat
 - Markdown hashtag indexing and tag-based search filters
 - FTS5 full-text search over titles, folders and note content
 - Wiki-link resolution, incoming backlinks, outgoing links and a live relationship graph
+- Engagement, finding and evidence records linked to notes
+- R2 evidence uploads with a 25 MiB allowlist, SHA-256 metadata and authenticated downloads
 - Optimistic revision checks and note revision snapshots
 - Single-owner Cloudflare Access verification
 - Local loopback-only development bypass
 - Wrangler D1 migration and setup scripts
 
-R2 attachments, offline synchronization, Canvas, Bases and pentesting engagement modules remain planned work.
+Offline synchronization, Canvas, Bases, and the broader pentesting modules (asset inventory, observations, reusable test cases, reports and remediation tracking) remain planned work.
 
 ## Local setup
 
@@ -57,7 +60,7 @@ Replace the placeholder database UUID in `wrangler.jsonc` with the UUID printed 
 npm run db:migrate:remote
 ```
 
-Before production deployment, configure a Cloudflare Access application for the one owner and set `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, and `OWNER_EMAIL` as Worker variables/secrets. See [D1 and access setup](docs/architecture/d1-and-access.md).
+Create the private R2 bucket with `npm run r2:create` before production deployment. Then configure a Cloudflare Access application for the one owner and set `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, and `OWNER_EMAIL` as Worker variables/secrets. See [D1 and access setup](docs/architecture/d1-and-access.md).
 
 ## Validation and deployment
 
