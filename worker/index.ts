@@ -9,6 +9,22 @@ import type { WorkerEnvironment } from "./types";
 const app = new Hono<{ Bindings: WorkerEnvironment }>();
 
 app.use("/api/*", async (context, next) => {
+  const method = context.req.method.toUpperCase();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const request = context.req.raw;
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin");
+    const fetchSite = request.headers.get("Sec-Fetch-Site");
+    if ((origin && origin !== url.origin) || fetchSite === "cross-site") {
+      return context.json({ error: "CROSS_ORIGIN_MUTATION_BLOCKED" }, 403);
+    }
+    const isAttachmentUpload = method === "POST" && /^\/api\/evidence\/records\/[^/]+\/attachments$/.test(url.pathname);
+    const contentType = (request.headers.get("Content-Type") ?? "").toLowerCase();
+    if (method !== "DELETE" && !contentType.includes("application/json") &&
+        !(isAttachmentUpload && contentType.startsWith("multipart/form-data;"))) {
+      return context.json({ error: "UNSUPPORTED_MEDIA_TYPE", message: "Mutations must use application/json or the evidence multipart upload endpoint." }, 415);
+    }
+  }
   await next();
   context.header("Cache-Control", "private, no-store");
   context.header("X-Content-Type-Options", "nosniff");
