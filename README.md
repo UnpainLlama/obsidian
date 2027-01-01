@@ -31,14 +31,14 @@ This is a **single-user application** for one owner. Do not add public registrat
 - Engagement-scoped asset inventory with explicit in-scope / out-of-scope / needs-review status
 - Observation tracking, remediation actions and reusable test-case library with run records
 - Saved Bases filters and persistent Canvas boards with nodes/edges
-- Per-engagement Markdown reports and structured JSON/CSV exports
+- Per-engagement Markdown reports and structured JSON/CSV exports\n- Versioned whole-vault JSON backup with additive no-overwrite restore (R2 attachment bytes are kept separate)
 - R2 evidence uploads with a 25 MiB allowlist, SHA-256 metadata and authenticated downloads
 - Optimistic revision checks and note revision snapshots
 - Single-owner Cloudflare Access verification
 - Local loopback-only development bypass
 - Wrangler D1 migration and setup scripts
 
-The Canvas currently persists cards and edges but does not yet have a full freeform drag/zoom editor. Bases currently support saved typed views and basic asset filtering, not formulas or a full query builder. Full vault import/restore, background sync and conflict-resolution UI, integrations, formal security audit, CSP review, a11y/performance work and production operations remain outstanding.
+Vault JSON backup/restore now includes notes, folders, revisions and structured D1 assessment metadata; R2 attachment bytes still require an independent bucket backup. The Canvas currently persists cards and edges but does not yet have a full freeform drag/zoom editor. Bases currently support saved typed views and basic asset filtering, not formulas or a full query builder. Full vault import/restore, background sync and conflict-resolution UI, integrations, formal security audit, CSP review, a11y/performance work and production operations remain outstanding.
 
 ## Local setup
 

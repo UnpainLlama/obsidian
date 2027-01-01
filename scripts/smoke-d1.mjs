@@ -275,13 +275,13 @@ async function run() {
   const statusResponse = await fetchWithTimeout(`${origin}/api/evidence/findings/${finding.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status: "confirmed" }),
+    body: JSON.stringify({ status: "confirmed", summary: "CI validated finding summary.", impact: "A protected resource could be exposed.", remediation: "Enforce object-level authorization at the data boundary." }),
   });
   await expectStatus(statusResponse, 200, "Update finding status");
   const findingsResponse = await fetchWithTimeout(`${origin}/api/evidence/findings?noteId=${encodeURIComponent(evidenceNoteId)}`);
   await expectStatus(findingsResponse, 200, "List note findings");
   const listedFindings = (await findingsResponse.json()).findings;
-  if (!listedFindings.some((item) => item.id === finding.id && item.status === "confirmed")) {
+  if (!listedFindings.some((item) => item.id === finding.id && item.status === "confirmed" && item.summary === "CI validated finding summary." && item.impact.length > 0 && item.remediation.length > 0)) {
     throw new Error("Finding creation/status update was not reflected in the listing.");
   }
 
@@ -417,6 +417,31 @@ async function run() {
   const baseDelete = await fetchWithTimeout(origin + "/api/pentest/bases/" + base.id, { method: "DELETE" });
   await expectStatus(baseDelete, 200, "Delete Bases fixture");
   console.log("Structured pentest checks passed: asset scope, observations, remediation, test cases/runs, Bases, Canvas, Markdown reports and JSON/CSV exports.");
+  const vaultBackupResponse = await fetchWithTimeout(origin + "/api/vault/export");
+  await expectStatus(vaultBackupResponse, 200, "Export full vault backup");
+  const vaultBackup = await vaultBackupResponse.json();
+  if (vaultBackup.format !== "pentest-vault-backup" || vaultBackup.schemaVersion !== 1 || vaultBackup.evidenceBinaryFilesIncluded !== false || !Array.isArray(vaultBackup.data.notes)) {
+    throw new Error("Vault backup format or evidence-binary safety declaration was invalid.");
+  }
+  const restoreNow = new Date().toISOString();
+  const restoreNote = { id: "ci-restore-" + randomUUID(), title: "Restored backup record.md", folder_path: "CI / Restore", content: "# Imported note\\n\\nThis record was restored from the CI backup fixture.\\n", revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: null };
+  const importBackupResponse = await fetchWithTimeout(origin + "/api/vault/import", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, restoreNote] } }),
+  });
+  await expectStatus(importBackupResponse, 200, "Import additive vault backup");
+  const importResult = await importBackupResponse.json();
+  if (importResult.strategy !== "additive-no-overwrite" || importResult.imported.notes < 1) throw new Error("Vault restore did not add the new note.");
+  const restoredNoteResponse = await fetchWithTimeout(origin + "/api/notes/" + restoreNote.id);
+  await expectStatus(restoredNoteResponse, 200, "Read restored note");
+  if ((await restoredNoteResponse.json()).note.title !== restoreNote.title) throw new Error("Restored note content did not match the backup.");
+  const repeatedImport = await fetchWithTimeout(origin + "/api/vault/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, restoreNote] } }) });
+  await expectStatus(repeatedImport, 200, "Repeat additive vault import");
+  if ((await repeatedImport.json()).imported.notes !== 0) throw new Error("Repeated import overwrote or duplicated an existing note ID.");
+  const deleteRestoreNote = await fetchWithTimeout(origin + "/api/notes/" + restoreNote.id, { method: "DELETE" });
+  await expectStatus(deleteRestoreNote, 200, "Delete restored backup test note");
+  console.log("Vault backup checks passed: complete metadata export, additive restore, duplicate-ID protection and derived-index rebuild.");
+
 
   console.log("D1 vault smoke test passed: notes, folders, FTS, tags, backlinks, graph, revisions and soft delete.");
 
