@@ -150,7 +150,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [recoveryLocal, setRecoveryLocal] = useState<NoteDocument[]>(() => readLocal(`${NOTES_KEY}.pre-d1-backup`, []));
   const [recoveryRemote, setRecoveryRemote] = useState<NoteDocument[]>(() => readLocal(`${NOTES_KEY}.d1-conflict-copy`, []));
-  const [recoveryOpen, setRecoveryOpen] = useState<boolean>(() => Boolean(localStorage.getItem(`${NOTES_KEY}.pre-d1-backup`) || localStorage.getItem(`${NOTES_KEY}.d1-conflict-copy`)));
+  const [recoveryOpen, setRecoveryOpen] = useState<boolean>(() => { try { return Boolean(localStorage.getItem(`${NOTES_KEY}.pre-d1-backup`) || localStorage.getItem(`${NOTES_KEY}.d1-conflict-copy`)); } catch { return false; } });
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [mobilePanel, setMobilePanel] = useState(false);
   const commandInputRef = useRef<HTMLInputElement>(null);
@@ -908,6 +908,11 @@ export default function App() {
     { label: "Search in vault", hint: "Ctrl Shift F", icon: "search" as IconName, action: () => { setSidebarTab("search"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open bookmarks", hint: "", icon: "bookmark" as IconName, action: () => { setSidebarTab("bookmarks"); setLeftOpen(true); setCommandOpen(false); } },
     { label: "Open graph view", hint: "", icon: "graph" as IconName, action: () => { setSidebarTab("graph"); setLeftOpen(true); setCommandOpen(false); } },
+    { label: "Open Pentest workspace", hint: "", icon: "shield" as IconName, action: () => { setSidebarTab("pentest"); setCommandOpen(false); } },
+    { label: "Create new folder", hint: "", icon: "folder" as IconName, action: () => { void createFolder(); setCommandOpen(false); } },
+    { label: "Toggle current note bookmark", hint: "", icon: "star" as IconName, action: () => { if (selectedNote) toggleBookmark(selectedNote.id); setCommandOpen(false); } },
+    { label: "Open Trash", hint: "", icon: "trash" as IconName, action: () => { void openTrash(); setCommandOpen(false); } },
+    { label: "Rebuild search index", hint: "", icon: "refresh" as IconName, action: async () => { setCommandOpen(false); if (storageMode !== "d1") { setNotice("Connect to D1 before rebuilding the search index."); return; } try { await reindexVault(); const [nextTags,nextGraph] = await Promise.all([listTags(),getVaultGraph()]); setTags(nextTags); setVaultGraph(nextGraph); setNotice("Search, tags and link indexes rebuilt."); } catch (error) { setNotice(error instanceof NotesApiError ? error.message : "Index rebuild failed."); } } },
     { label: "Toggle left sidebar", hint: "", icon: "panelLeft" as IconName, action: () => { setLeftOpen((value) => !value); setCommandOpen(false); } },
     { label: "Toggle right sidebar", hint: "", icon: "panelRight" as IconName, action: () => { setRightOpen((value) => !value); setCommandOpen(false); } },
     { label: "Toggle reading / editing", hint: "", icon: "edit" as IconName, action: () => { setEditing((value) => !value); setCommandOpen(false); } },
