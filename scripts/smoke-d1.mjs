@@ -353,6 +353,71 @@ async function run() {
   await expectStatus(deleteEvidenceNote, 200, "Soft-delete evidence workflow note");
   console.log("Pentest evidence checks passed: engagement, finding, evidence record, R2 upload, checksum, download headers, attachment deletion and record cleanup.");
 
+  const assetCreate = await fetchWithTimeout(origin + "/api/pentest/assets", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ engagementId: engagement.id, kind: "hostname", identifier: "app.example.test", scopeStatus: "in_scope", criticality: "high", description: "Disposable CI inventory fixture." }),
+  });
+  await expectStatus(assetCreate, 201, "Create scoped asset");
+  const pentestAsset = (await assetCreate.json()).asset;
+  const assetList = await fetchWithTimeout(origin + "/api/pentest/assets?engagementId=" + encodeURIComponent(engagement.id));
+  await expectStatus(assetList, 200, "List engagement assets");
+  if (!(await assetList.json()).assets.some((item) => item.id === pentestAsset.id && item.scopeStatus === "in_scope")) throw new Error("Asset inventory omitted the created asset.");
+  const assetPatch = await fetchWithTimeout(origin + "/api/pentest/assets/" + pentestAsset.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scopeStatus: "needs_review" }) });
+  await expectStatus(assetPatch, 200, "Update asset scope");
+
+  const observationCreate = await fetchWithTimeout(origin + "/api/pentest/observations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: pentestAsset.id, title: "Observed service banner", details: "Disposable CI observation.", observationType: "recon" }) });
+  await expectStatus(observationCreate, 201, "Create observation");
+  const pentestObservation = (await observationCreate.json()).observation;
+  const observationPatch = await fetchWithTimeout(origin + "/api/pentest/observations/" + pentestObservation.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "reviewed" }) });
+  await expectStatus(observationPatch, 200, "Review observation");
+
+  const remediationCreate = await fetchWithTimeout(origin + "/api/pentest/remediation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ findingId: finding.id, title: "Apply authorization guard", ownerLabel: "CI fixture", dueDate: "2027-01-15" }) });
+  await expectStatus(remediationCreate, 201, "Create remediation action");
+  const remediation = (await remediationCreate.json()).action;
+  const remediationPatch = await fetchWithTimeout(origin + "/api/pentest/remediation/" + remediation.id, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "in_progress", verificationNote: "Retest pending." }) });
+  await expectStatus(remediationPatch, 200, "Update remediation action");
+
+  const testCaseCreate = await fetchWithTimeout(origin + "/api/pentest/test-cases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "CI access-control check", category: "api", objective: "Verify authorization boundaries.", procedure: "Exercise an isolated fixture.", expectedResult: "Unauthorized access is rejected.", safetyNotes: "Run only against the disposable CI fixture." }) });
+  await expectStatus(testCaseCreate, 201, "Create reusable test case");
+  const testCase = (await testCaseCreate.json()).testCase;
+  const testRun = await fetchWithTimeout(origin + "/api/pentest/test-cases/" + testCase.id + "/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: pentestAsset.id, status: "passed", notes: "CI smoke run." }) });
+  await expectStatus(testRun, 201, "Record test-case run");
+
+  const baseCreate = await fetchWithTimeout(origin + "/api/pentest/bases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "CI in-scope assets", resourceType: "assets", filters: { scopeStatus: "in_scope" } }) });
+  await expectStatus(baseCreate, 201, "Create saved Bases view");
+  const base = (await baseCreate.json()).view;
+  const baseList = await fetchWithTimeout(origin + "/api/pentest/bases");
+  await expectStatus(baseList, 200, "List saved Bases views");
+  if (!(await baseList.json()).views.some((item) => item.id === base.id)) throw new Error("Saved Bases view was not persisted.");
+
+  const canvasCreate = await fetchWithTimeout(origin + "/api/pentest/canvases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map" }) });
+  await expectStatus(canvasCreate, 201, "Create Canvas board");
+  const canvas = (await canvasCreate.json()).canvas;
+  const canvasSave = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map", nodes: [{ id: "ci-node-a", nodeType: "text", content: "Entry point", x: 10, y: 20 }, { id: "ci-node-b", nodeType: "finding", referenceId: finding.id, content: "Observed finding", x: 300, y: 20 }], edges: [{ id: "ci-edge-a", fromNode: "ci-node-a", toNode: "ci-node-b", label: "leads to" }] }) });
+  await expectStatus(canvasSave, 200, "Save Canvas nodes and edges");
+  const canvasRead = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id);
+  await expectStatus(canvasRead, 200, "Read Canvas board");
+  const savedCanvas = (await canvasRead.json()).canvas;
+  if (savedCanvas.nodes.length !== 2 || savedCanvas.edges.length !== 1) throw new Error("Canvas nodes/edges were not persisted.");
+
+  const report = await fetchWithTimeout(origin + "/api/pentest/reports/" + engagement.id + "/markdown");
+  await expectStatus(report, 200, "Generate engagement Markdown report");
+  const reportText = await report.text();
+  if (!reportText.includes("Scope inventory") || !reportText.includes("Findings") || !reportText.includes("app.example.test")) throw new Error("Markdown report omitted engagement content.");
+  const exportJson = await fetchWithTimeout(origin + "/api/pentest/export?format=json&engagementId=" + encodeURIComponent(engagement.id));
+  await expectStatus(exportJson, 200, "Export engagement JSON");
+  const exported = await exportJson.json();
+  if (!exported.assets.some((item) => item.id === pentestAsset.id) || !exported.findings.some((item) => item.id === finding.id)) throw new Error("Engagement JSON export omitted records.");
+  const exportCsv = await fetchWithTimeout(origin + "/api/pentest/export?format=csv&engagementId=" + encodeURIComponent(engagement.id));
+  await expectStatus(exportCsv, 200, "Export engagement CSV");
+  if (!(await exportCsv.text()).includes("app.example.test")) throw new Error("CSV export omitted the asset record.");
+
+  const assetDelete = await fetchWithTimeout(origin + "/api/pentest/assets/" + pentestAsset.id, { method: "DELETE" });
+  await expectStatus(assetDelete, 200, "Delete inventory fixture");
+  const baseDelete = await fetchWithTimeout(origin + "/api/pentest/bases/" + base.id, { method: "DELETE" });
+  await expectStatus(baseDelete, 200, "Delete Bases fixture");
+  console.log("Structured pentest checks passed: asset scope, observations, remediation, test cases/runs, Bases, Canvas, Markdown reports and JSON/CSV exports.");
+
   console.log("D1 vault smoke test passed: notes, folders, FTS, tags, backlinks, graph, revisions and soft delete.");
 
 }

@@ -105,6 +105,14 @@ Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not co
 - `GET /api/evidence/attachments/:id/download`: authenticated file download
 - `DELETE /api/evidence/attachments/:id`: delete one R2 object
 - `DELETE /api/evidence/records/:id`: delete an evidence entry and its R2 objects
+- `GET|POST /api/pentest/assets`, `PATCH|DELETE /api/pentest/assets/:id`: inventory and scope
+- `GET|POST /api/pentest/observations`, `PATCH /api/pentest/observations/:id`: assessment observations
+- `GET|POST /api/pentest/remediation`, `PATCH /api/pentest/remediation/:id`: remediation actions
+- `GET|POST /api/pentest/test-cases`, `POST /api/pentest/test-cases/:id/runs`: reusable procedures and run records
+- `GET|POST /api/pentest/bases`, `DELETE /api/pentest/bases/:id`: saved structured views
+- `GET|POST /api/pentest/canvases`, `GET|PUT /api/pentest/canvases/:id`: persistent boards
+- `GET /api/pentest/reports/:engagementId/markdown`: engagement report
+- `GET /api/pentest/export?format=json|csv`: structured workspace export
 
 Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. The client retains its unsaved local version rather than silently overwriting either copy.
 
@@ -123,9 +131,27 @@ The browser cache is not a security boundary and is not end-to-end encrypted. Se
 
 ## Automated smoke test
 
-The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker with local D1 and R2 bindings. The smoke test verifies note CRUD, nested folders, FTS5 search, tags, wiki links, backlinks, graph edges, revision snapshots, stale-revision rejection, engagement and finding creation, evidence metadata, R2 upload/download, SHA-256 integrity, safe download headers, object deletion and empty-folder cleanup:
+The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker with local D1 and R2 bindings. The smoke test verifies note CRUD, nested folders, FTS5 search, tags, wiki links, backlinks, graph edges, revision snapshots, stale-revision rejection, engagement and finding creation, evidence metadata, R2 upload/download, SHA-256 integrity, safe download headers, object deletion, structured pentest records, Canvas persistence, Bases views, report generation, JSON/CSV export and empty-folder cleanup:
 
 ```sh
 cp .dev.vars.example .dev.vars
 npm run test:smoke
 ```
+
+## Structured pentest workspace (migration 0004)
+
+Migration `0004_pentest_workspace.sql` adds single-owner structured records for:
+- `assets` and their engagement scope state (`in_scope`, `out_of_scope`, `needs_review`)
+- `finding_assets` relationships
+- `observations` linked to engagements, assets and/or notes
+- `remediation_actions` linked to findings
+- reusable `test_cases` and `test_case_runs`
+- `bases_views` with JSON filter/sort definitions
+- `canvases`, `canvas_nodes` and `canvas_edges`
+
+The Hono router mounted at `/api/pentest` applies the same exact single-owner Cloudflare Access check as the notes and evidence routers. It exposes asset, observation, remediation, test case/run, Bases, Canvas, report and export endpoints. Reports are generated in Markdown; structured exports are JSON or CSV. Evidence binaries are excluded from exports and remain in private R2.
+
+## Offline application shell
+
+The PWA manifest and service worker cache the app shell and static build assets for navigation. All `/api/` requests bypass the service worker entirely. This is deliberate: authenticated notes, findings, and evidence are not stored in a shared browser cache. The offline shell does not imply that remote writes or evidence downloads work without a connection.
+

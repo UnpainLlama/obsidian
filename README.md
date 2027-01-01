@@ -11,9 +11,10 @@ This is a **single-user application** for one owner. Do not add public registrat
 - React + TypeScript + Vite
 - CodeMirror 6 with Markdown language support
 - Hono API on Cloudflare Workers
-- Cloudflare D1 for notes, revisions, folders, findings and evidence metadata
+- Cloudflare D1 for notes, revisions, folders, assets, observations, findings, remediation, test cases, Canvas and Bases metadata
 - Private Cloudflare R2 for evidence attachments and screenshots
 - Browser localStorage as a temporary cache/fallback
+- Installable PWA shell with offline navigation/static-asset caching (private API responses are never cached)
 - Cloudflare Access JWT validation for the one owner
 
 ## Current implementation
@@ -27,13 +28,17 @@ This is a **single-user application** for one owner. Do not add public registrat
 - FTS5 full-text search over titles, folders and note content
 - Wiki-link resolution, incoming backlinks, outgoing links and a live relationship graph
 - Engagement, finding and evidence records linked to notes
+- Engagement-scoped asset inventory with explicit in-scope / out-of-scope / needs-review status
+- Observation tracking, remediation actions and reusable test-case library with run records
+- Saved Bases filters and persistent Canvas boards with nodes/edges
+- Per-engagement Markdown reports and structured JSON/CSV exports
 - R2 evidence uploads with a 25 MiB allowlist, SHA-256 metadata and authenticated downloads
 - Optimistic revision checks and note revision snapshots
 - Single-owner Cloudflare Access verification
 - Local loopback-only development bypass
 - Wrangler D1 migration and setup scripts
 
-Offline synchronization, Canvas, Bases, and the broader pentesting modules (asset inventory, observations, reusable test cases, reports and remediation tracking) remain planned work.
+The Canvas currently persists cards and edges but does not yet have a full freeform drag/zoom editor. Bases currently support saved typed views and basic asset filtering, not formulas or a full query builder. Full vault import/restore, background sync and conflict-resolution UI, integrations, formal security audit, CSP review, a11y/performance work and production operations remain outstanding.
 
 ## Local setup
 
@@ -48,7 +53,7 @@ npm run dev
 
 The local Access bypass works only for loopback hosts when `ALLOW_LOCAL_DEV=true` is set in `.dev.vars`.
 
-## Remote D1 setup
+## Offline behavior\n\nThe app is installable as a PWA. Its service worker caches the app shell and static build assets only. It never caches `/api/` responses, authentication tokens or evidence files. The current editor keeps its existing browser cache fallback and optimistic-revision sync behavior; this is not a full offline-first sync engine.\n\n## Remote D1 setup
 
 ```sh
 npm run db:create
