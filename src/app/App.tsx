@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
-import { MarkdownEditor } from "./MarkdownEditor";
 import { createNote as createRemoteNote, deleteNote as deleteRemoteNote, listNotes, NotesApiError, updateNote as updateRemoteNote } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
@@ -14,6 +13,8 @@ type SaveStatus = "connecting" | "saved" | "saving" | "local" | "conflict" | "er
 type SyncSnapshot = { revision: number; signature: string };
 type FolderNode = { name: string; path: string; notes: NoteDocument[]; children: FolderNode[] };
 type ContextMenuState = { x: number; y: number; noteId?: string } | null;
+
+const MarkdownEditor = lazy(() => import("./MarkdownEditor").then((module) => ({ default: module.MarkdownEditor })));
 
 const NOTES_KEY = "pentest-workspace.notes.v1";
 const PREFS_KEY = "pentest-workspace.prefs.v1";
@@ -102,6 +103,7 @@ export default function App() {
   const [notes, setNotes] = useState<NoteDocument[]>(() => readLocal(NOTES_KEY, starterNotes));
   const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
+  const [saveTrigger, setSaveTrigger] = useState(0);
   const syncedNotesRef = useRef<Map<string, SyncSnapshot>>(new Map());
   const savingNotesRef = useRef<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState("welcome");
@@ -272,7 +274,7 @@ export default function App() {
     }, 650);
 
     return () => window.clearTimeout(timer);
-  }, [notes, storageMode]);
+  }, [notes, storageMode, saveTrigger]);
 
   useEffect(() => {
     try { localStorage.setItem("pentest-workspace.bookmarks.v1", JSON.stringify(bookmarks)); } catch { /* Browser storage is optional in this prototype. */ }
@@ -299,7 +301,8 @@ export default function App() {
         createNote();
       } else if (modifier && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        setNotice(storageMode === "d1" ? "Changes are saved automatically to D1." : "Changes are cached in this browser.");
+        setSaveTrigger((current) => current + 1);
+        setNotice(storageMode === "d1" ? "Queued pending changes for synchronization." : "Changes are cached in this browser.");
       } else if (modifier && event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         setSidebarTab("search");
@@ -650,11 +653,13 @@ export default function App() {
 
                 {editing ? (
                   <div className="editor-input-wrap">
-                    <MarkdownEditor
-                      value={selectedNote.content}
-                      onChange={updateSelectedContent}
-                      theme={themeMode}
-                    />
+                    <Suspense fallback={<div className="editor-loading">Loading Markdown editor…</div>}>
+                      <MarkdownEditor
+                        value={selectedNote.content}
+                        onChange={updateSelectedContent}
+                        theme={themeMode}
+                      />
+                    </Suspense>
                   </div>
                 ) : (
                   <div className="document-scroll">
