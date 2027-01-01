@@ -5,6 +5,7 @@ const port = Number(process.env.SMOKE_PORT || 8787);
 const origin = `http://127.0.0.1:${port}`;
 const child = spawn("npx", ["wrangler", "dev", "--local", "--ip", "127.0.0.1", "--port", String(port)], {
   stdio: ["ignore", "pipe", "pipe"],
+  detached: process.platform !== "win32",
   env: { ...process.env, NO_UPDATE_NOTIFIER: "1" },
 });
 
@@ -13,6 +14,36 @@ child.stdout.on("data", (chunk) => { childOutput += chunk.toString(); });
 child.stderr.on("data", (chunk) => { childOutput += chunk.toString(); });
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+async function stopWorker() {
+  if (!child.pid) return;
+
+  if (process.platform === "win32") {
+    await stopWorker();
+    return;
+  }
+
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    // The process group may already have exited.
+  }
+
+  await sleep(500);
+
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // The process group may already have exited.
+  }
+
+  if (child.exitCode === null) {
+    await Promise.race([
+      new Promise((resolve) => child.once("close", resolve)),
+      sleep(1500),
+    ]);
+  }
+}
 
 async function fetchWithTimeout(url, init = {}, timeoutMs = 5000) {
   return fetch(url, {
@@ -52,6 +83,7 @@ async function expectStatus(response, expected, label) {
 
 async function run() {
   await waitForWorker();
+  console.log("Local Worker is ready and D1 is bound.");
 
   const id = `ci-smoke-${randomUUID()}`;
   const initial = {
@@ -68,6 +100,7 @@ async function run() {
   });
   await expectStatus(createdResponse, 201, "Create note");
   const created = (await createdResponse.json()).note;
+  console.log("D1 create/read checks passed.");
   if (created.revision !== 1 || created.id !== id) throw new Error("Created note has unexpected revision metadata.");
 
   const readResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`);
@@ -87,6 +120,7 @@ async function run() {
   await expectStatus(updatedResponse, 200, "Update note");
   const updated = (await updatedResponse.json()).note;
   if (updated.revision !== 2) throw new Error("Updated note revision did not increment to 2.");
+  console.log("D1 update and revision increment passed.");
 
   const staleResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, {
     method: "PUT",
@@ -94,6 +128,7 @@ async function run() {
     body: JSON.stringify({ ...initial, expectedRevision: 1 }),
   });
   await expectStatus(staleResponse, 409, "Reject stale update");
+  console.log("Optimistic concurrency conflict check passed.");
 
   const revisionsResponse = await fetchWithTimeout(`${origin}/api/notes/${id}/revisions`);
   await expectStatus(revisionsResponse, 200, "Read note revisions");
@@ -101,12 +136,14 @@ async function run() {
   if (revisions.length !== 1 || revisions[0].revision !== 1) {
     throw new Error("Expected the first revision snapshot to be present.");
   }
+  console.log("Revision history check passed.");
 
   const deleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, { method: "DELETE" });
   await expectStatus(deleteResponse, 200, "Soft-delete note");
 
   const afterDeleteResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`);
   await expectStatus(afterDeleteResponse, 404, "Hide soft-deleted note");
+  console.log("Soft-delete check passed.");
 
   console.log("D1 API smoke test passed: create, read, update, conflict, revision history, and soft delete.");
 }
