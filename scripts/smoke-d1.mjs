@@ -14,7 +14,14 @@ child.stderr.on("data", (chunk) => { childOutput += chunk.toString(); });
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function fetchWithTimeout(url, init = {}, timeoutMs = 5000) {\n  return fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });\n}\n\nasync function waitForWorker() {
+async function fetchWithTimeout(url, init = {}, timeoutMs = 5000) {
+  return fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+  });
+}
+
+async function waitForWorker() {
   for (let attempt = 0; attempt < 30; attempt += 1) {
     if (child.exitCode !== null) {
       throw new Error(`Wrangler exited before becoming ready.\n${childOutput}`);
