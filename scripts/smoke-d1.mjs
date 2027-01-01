@@ -61,6 +61,7 @@ async function waitForWorker() {
     try {
       const response = await fetchWithTimeout(`${origin}/api/health`, {}, 1500);
       if (response.ok) {
+        if (response.headers.get("x-content-type-options") !== "nosniff" || response.headers.get("x-frame-options") !== "DENY" || response.headers.get("cache-control") !== "private, no-store") throw new Error("Worker API security headers are missing.");
         const health = await response.json();
         if (health.persistence !== "d1-configured") {
           throw new Error(`Worker did not receive the D1 binding: ${JSON.stringify(health)}`);

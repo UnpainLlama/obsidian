@@ -29,9 +29,12 @@ This is a **single-user application** for one owner. Do not add public registrat
 - Wiki-link resolution, incoming backlinks, outgoing links and a live relationship graph
 - Engagement, finding and evidence records linked to notes
 - Engagement-scoped asset inventory with explicit in-scope / out-of-scope / needs-review status
-- Observation tracking, remediation actions and reusable test-case library with run records
-- Saved Bases filters and persistent Canvas boards with nodes/edges
-- Per-engagement Markdown reports and structured JSON/CSV exports\n- Versioned whole-vault JSON backup with additive no-overwrite restore (R2 attachment bytes are kept separate)
+- Observation tracking, remediation actions and reusable test-case library with visible run history
+- Finding-to-asset relationships with engagement-scope validation
+- Saved Bases filters across assets, findings, observations and remediation; draggable Canvas cards and labeled connections
+- Per-engagement Markdown reports and structured JSON/CSV exports
+- Markdown file/folder import as new notes, without overwriting existing notes
+- Versioned whole-vault JSON backup with additive no-overwrite restore (R2 attachment bytes are kept separate)
 - R2 evidence uploads with a 25 MiB allowlist, SHA-256 metadata and authenticated downloads
 - Optimistic revision checks and note revision snapshots
 - Single-owner Cloudflare Access verification
@@ -53,7 +56,11 @@ npm run dev
 
 The local Access bypass works only for loopback hosts when `ALLOW_LOCAL_DEV=true` is set in `.dev.vars`.
 
-## Offline behavior\n\nThe app is installable as a PWA. Its service worker caches the app shell and static build assets only. It never caches `/api/` responses, authentication tokens or evidence files. The current editor keeps its existing browser cache fallback and optimistic-revision sync behavior; this is not a full offline-first sync engine.\n\n## Remote D1 setup
+## Offline behavior
+
+The app is installable as a PWA. Its service worker caches the app shell and static build assets only. It never caches `/api/` responses, authentication tokens or evidence files. The current editor keeps its existing browser cache fallback and optimistic-revision sync behavior; this is not a full offline-first sync engine.
+
+## Remote D1 setup
 
 ```sh
 npm run db:create

@@ -92,14 +92,16 @@ Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not co
 - `POST /api/vault/folders`: create nested folders
 - `PATCH /api/vault/folders`: rename/move a folder subtree and its notes
 - `DELETE /api/vault/folders?path=...`: delete an empty folder
-- `POST /api/vault/reindex`: rebuild derived note indexes\n- `GET /api/vault/export`: download a versioned JSON backup of notes, folders, revisions and structured D1 assessment records\n- `POST /api/vault/import`: additive no-overwrite restore of a version 1 vault backup
+- `POST /api/vault/reindex`: rebuild derived note indexes
+- `GET /api/vault/export`: download a versioned JSON backup of notes, folders, revisions and structured D1 assessment records
+- `POST /api/vault/import`: additive no-overwrite restore of a version 1 vault backup
 - `GET /api/vault/search?q=...`: full-text search, optionally filtered by tag
 - `GET /api/vault/tags`: list tags and note counts
 - `GET /api/vault/notes/:id/links`: outgoing links and backlinks
 - `GET /api/vault/graph`: graph nodes and resolved edges
 - `GET|POST /api/evidence/engagements`: list and create assessment engagements
 - `GET|POST /api/evidence/findings`: list and create findings
-- `PATCH /api/evidence/findings/:id`: update finding severity/state
+- `PATCH /api/evidence/findings/:id`: update finding severity/state/details and linked asset IDs
 - `GET|POST /api/evidence/records`: list and create evidence entries
 - `POST /api/evidence/records/:id/attachments`: upload an attachment to R2
 - `GET /api/evidence/attachments/:id/download`: authenticated file download
@@ -151,7 +153,18 @@ Migration `0004_pentest_workspace.sql` adds single-owner structured records for:
 
 The Hono router mounted at `/api/pentest` applies the same exact single-owner Cloudflare Access check as the notes and evidence routers. It exposes asset, observation, remediation, test case/run, Bases, Canvas, report and export endpoints. Reports are generated in Markdown; structured exports are JSON or CSV. Evidence binaries are excluded from exports and remain in private R2.
 
-The vault backup endpoints `GET /api/vault/export` and `POST /api/vault/import` transfer notes, folders, revisions and structured D1 assessment metadata as a versioned JSON file. Restore is additive and uses stable IDs with `ON CONFLICT DO NOTHING`; it never overwrites existing records. Derived search/tag/link indexes are rebuilt after restore. R2 attachment bytes are deliberately excluded, so keep an independent encrypted backup of the private R2 bucket for full evidence recovery.\n\n## Offline application shell
+The vault backup endpoints `GET /api/vault/export` and `POST /api/vault/import` transfer notes, folders, revisions and structured D1 assessment metadata as a versioned JSON file. Restore is additive and uses stable IDs with `ON CONFLICT DO NOTHING`; it never overwrites existing records. Derived search/tag/link indexes are rebuilt after restore. R2 attachment bytes are deliberately excluded, so keep an independent encrypted backup of the private R2 bucket for full evidence recovery.
+
+## Offline application shell
 
 The PWA manifest and service worker cache the app shell and static build assets for navigation. All `/api/` requests bypass the service worker entirely. This is deliberate: authenticated notes, findings, and evidence are not stored in a shared browser cache. The offline shell does not imply that remote writes or evidence downloads work without a connection.
 
+
+
+## API response security headers
+
+All /api/* responses receive Cache-Control: private, no-store; X-Content-Type-Options: nosniff; X-Frame-Options: DENY; Referrer-Policy: no-referrer; Permissions-Policy; Cross-Origin-Resource-Policy: same-origin; and a restrictive API-only Content Security Policy. Static asset headers and the application CSP must be configured and checked at the deployed hostname separately.
+
+## Finding and asset relations
+
+Findings may reference up to 50 assets through finding_assets. The API validates referenced assets and rejects cross-engagement links (unassigned assets may be attached to an engagement). Finding list responses include linked asset IDs for the workspace UI.
