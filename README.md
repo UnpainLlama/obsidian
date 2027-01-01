@@ -4,35 +4,31 @@ A single-owner pentesting knowledge workspace inspired by Obsidian's desktop int
 
 ## Product boundary
 
-This is a **single-user application** for one owner. Do not add multi-user product concepts:
-- No public registration or invitations
-- No organizations, teams, memberships, tenants, or role management
-- No user switcher or account administration screens
-- No collaboration or multi-user settings
-
-Authentication will protect the one owner's private workspace. The design should use one configured identity or an access gate, not a multi-account system.
+This is a **single-user application** for one owner. Do not add public registration, invitations, organizations, teams, memberships, tenants, role management, account switching, collaboration, or multi-user settings.
 
 ## Deployment target
 
 Cloudflare Workers with the Cloudflare Vite plugin:
 - React + TypeScript frontend
 - Hono API running in the same Worker
-- Cloudflare D1 for structured records (to be bound when the data layer is implemented)
-- Cloudflare R2 for attachments and evidence (to be bound when file storage is implemented)
+- D1 for structured records (planned)
+- R2 for attachments and evidence (planned)
 - IndexedDB for browser-local/offline state (planned)
 
-The application is built and validated here, then its replacement implementation will be transferred into `UnpainLlama/noodlebin`. Noodlebin was inspected only to understand its existing Cloudflare hosting conventions. Its old site code and functionality are not a product dependency and must not be carried forward.
+The finished application will later replace the existing application implementation in `UnpainLlama/noodlebin`. Noodlebin is a Cloudflare architecture reference only; its old site code and functionality are not product dependencies.
 
-## Current foundation
+## Current implementation
 
 - React + Vite + TypeScript
-- Cloudflare Vite plugin and Wrangler configuration
-- Hono API health endpoint at `/api/health`
-- Initial design tokens and responsive development placeholder
-- Single-owner product boundary and engineering rules
-- Architecture decisions and phased roadmap
+- Cloudflare Vite plugin, Wrangler, and Hono Worker
+- Desktop-inspired workspace shell with ribbon, file explorer, tabs, document pane and right sidebar
+- File tree, local search, bookmarks, starter graph preview, note outline and properties
+- Read/edit modes, Markdown preview, new/rename/duplicate/delete note actions
+- Split pane by dragging a note tab into the second pane
+- Command palette, keyboard shortcuts, context menus and appearance settings
+- Browser-local note persistence for prototype use only
 
-The full Obsidian-inspired workspace shell, editor, persistence, authentication, search, graph, Canvas, Bases, attachments, synchronization, and pentesting modules are planned work, not yet implemented.
+The current localStorage persistence is deliberately temporary. It is not a substitute for the planned D1/R2 backend or an authentication boundary.
 
 ## Local development
 
@@ -48,7 +44,6 @@ npm run dev
 ```sh
 npm run typecheck
 npm run build
-npm run preview
 ```
 
 Deploy only after Cloudflare resources and the single-owner access gate have been configured:
@@ -61,14 +56,15 @@ npm run deploy
 
 ```text
 src/
-  app/               React application composition
-  features/          User-facing feature modules (to be added)
-  styles/            Design tokens and global styles
-  main.tsx           React entry point
-worker/              Hono API and Worker entrypoint
+  app/
+    App.tsx
+    App.css
+    icons.tsx
+    MarkdownView.tsx
+    starter-notes.ts
+  styles/
+worker/
 docs/
-  architecture/      Architecture decisions
-  product/           Product requirements and roadmap
 ```
 
 ## Security baseline
@@ -76,6 +72,5 @@ docs/
 - The site is private and single-owner.
 - Never put secrets in browser code or committed files.
 - Do not expose R2 objects publicly.
-- Do not treat browser-only checks as authorization.
 - Enforce access on the Worker for every private API and object operation.
 - Do not execute scanning tools inside Workers; use the application to document authorized work and import results from a separate authorized environment.
