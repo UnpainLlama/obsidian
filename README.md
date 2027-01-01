@@ -11,7 +11,7 @@ This is a **single-user application** for one owner. Do not add public registrat
 - React + TypeScript + Vite
 - CodeMirror 6 with Markdown language support
 - Hono API on Cloudflare Workers
-- Cloudflare D1 for note records and revision snapshots
+- Cloudflare D1 for notes, revision snapshots, hierarchical folders and derived indexes
 - Browser localStorage as a temporary cache/fallback
 - Cloudflare Access JWT validation for the one owner
 
@@ -21,12 +21,16 @@ This is a **single-user application** for one owner. Do not add public registrat
 - CodeMirror 6 Markdown source editor
 - Markdown reading renderer
 - D1 notes API with create, list, read, update and soft-delete operations
+- Persistent nested folders, including empty folders, with subtree moves and revision snapshots
+- Markdown hashtag indexing and tag-based search filters
+- FTS5 full-text search over titles, folders and note content
+- Wiki-link resolution, incoming backlinks, outgoing links and a live relationship graph
 - Optimistic revision checks and note revision snapshots
 - Single-owner Cloudflare Access verification
 - Local loopback-only development bypass
 - Wrangler D1 migration and setup scripts
 
-R2 attachments, offline synchronization, full graph, Canvas, Bases and pentesting engagement modules remain planned work.
+R2 attachments, offline synchronization, Canvas, Bases and pentesting engagement modules remain planned work.
 
 ## Local setup
 

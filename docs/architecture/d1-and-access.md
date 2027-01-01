@@ -82,13 +82,13 @@ The UI starts with a local cache so the editor can render immediately. After the
 - Content edits are debounced and sent with the last known revision.
 - Failed syncs and revision conflicts are surfaced in the status bar.
 
-Note creation and updates rebuild the derived search, tag, and wiki-link indexes. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
+Write operations rebuild the derived search, tag, and wiki-link indexes. Markdown hashtags such as `#recon` are normalized for filtering. Wiki links use `[[Note title]]` or `[[Folder/Note title]]`; links are resolved when the target exists and retained as unresolved relationships until it does. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
 
 The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
 
 ## Automated smoke test
 
-The CI workflow applies the local D1 migration, builds the app, then starts a local Wrangler Worker and exercises the note API. The smoke test verifies create/read/update, a stale revision conflict, revision snapshot creation, and soft deletion:
+The CI workflow applies the local D1 migrations, builds the app, then starts a local Wrangler Worker and exercises the vault API. The smoke test verifies note CRUD, nested folder creation and moves, FTS5 content search, Markdown tag indexing, wiki-link resolution, backlinks, graph edges, revision snapshots, stale revision rejection, soft deletion, and empty-folder cleanup:
 
 ```sh
 cp .dev.vars.example .dev.vars
