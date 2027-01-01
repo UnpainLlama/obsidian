@@ -5,6 +5,61 @@ export type PersistedNote = NoteDocument & {
   createdAt: string;
 };
 
+export type VaultFolder = {
+  path: string;
+  name: string;
+  parentPath: string;
+  createdAt: string;
+  updatedAt: string;
+  noteCount: number;
+};
+
+export type VaultTag = {
+  tag: string;
+  displayName: string;
+  noteCount: number;
+};
+
+export type SearchResult = {
+  id: string;
+  title: string;
+  folderPath: string;
+  excerpt: string;
+  updatedAt: string;
+};
+
+export type NoteLink = {
+  id: string | null;
+  targetKey?: string;
+  title?: string;
+  folderPath?: string;
+  linkText: string;
+  occurrences: number;
+};
+
+export type NoteLinks = {
+  outgoing: NoteLink[];
+  backlinks: NoteLink[];
+};
+
+export type GraphNode = {
+  id: string;
+  title: string;
+  folderPath: string;
+};
+
+export type GraphEdge = {
+  source: string;
+  target: string;
+  label: string;
+  occurrences: number;
+};
+
+export type VaultGraph = {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
 type NoteListResponse = { notes: PersistedNote[] };
 type NoteResponse = { note: PersistedNote };
 
@@ -78,4 +133,53 @@ export async function updateNote(note: NoteDocument, expectedRevision: number): 
 
 export async function deleteNote(id: string): Promise<void> {
   await request<{ ok: true }>(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function listFolders(): Promise<VaultFolder[]> {
+  const result = await request<{ folders: VaultFolder[] }>("/api/vault/folders");
+  return result.folders;
+}
+
+export async function createFolder(path: string): Promise<VaultFolder> {
+  const result = await request<{ folder: VaultFolder }>("/api/vault/folders", {
+    method: "POST",
+    body: JSON.stringify({ path }),
+  });
+  return result.folder;
+}
+
+export async function renameFolder(path: string, newPath: string): Promise<void> {
+  await request<{ ok: true }>("/api/vault/folders", {
+    method: "PATCH",
+    body: JSON.stringify({ path, newPath }),
+  });
+}
+
+export async function deleteFolder(path: string): Promise<void> {
+  await request<{ ok: true }>(`/api/vault/folders?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+}
+
+export async function reindexVault(): Promise<void> {
+  await request<{ ok: true }>("/api/vault/reindex", { method: "POST" });
+}
+
+export async function listTags(): Promise<VaultTag[]> {
+  const result = await request<{ tags: VaultTag[] }>("/api/vault/tags");
+  return result.tags;
+}
+
+export async function searchVault(query: string, tag?: string): Promise<SearchResult[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set("q", query.trim());
+  if (tag) params.set("tag", tag);
+  const result = await request<{ results: SearchResult[] }>(`/api/vault/search?${params.toString()}`);
+  return result.results;
+}
+
+export async function getNoteLinks(id: string): Promise<NoteLinks> {
+  return request<NoteLinks>(`/api/vault/notes/${encodeURIComponent(id)}/links`);
+}
+
+export async function getVaultGraph(): Promise<VaultGraph> {
+  return request<VaultGraph>("/api/vault/graph");
 }

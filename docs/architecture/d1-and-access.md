@@ -5,6 +5,10 @@
 The first migration creates:
 - `notes`: the owner's Markdown notes and folder paths
 - `note_revisions`: immutable snapshots captured before each successful update
+- `folders`: persistent hierarchical folder paths, including empty folders
+- `tags` and `note_tags`: normalized Markdown hashtag metadata
+- `note_links`: resolved and unresolved wiki-link relationships
+- `note_search`: an FTS5 index over note titles, paths, and Markdown content
 
 There are deliberately no user, organization, membership, team, or tenant tables.
 
@@ -57,6 +61,15 @@ Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not co
 - `PUT /api/notes/:id`: update using `expectedRevision`
 - `DELETE /api/notes/:id`: soft-delete a note
 - `GET /api/notes/:id/revisions`: list revision metadata
+- `GET /api/vault/folders`: list folders
+- `POST /api/vault/folders`: create nested folders
+- `PATCH /api/vault/folders`: rename/move a folder subtree and its notes
+- `DELETE /api/vault/folders?path=...`: delete an empty folder
+- `POST /api/vault/reindex`: rebuild derived note indexes
+- `GET /api/vault/search?q=...`: full-text search, optionally filtered by tag
+- `GET /api/vault/tags`: list tags and note counts
+- `GET /api/vault/notes/:id/links`: outgoing links and backlinks
+- `GET /api/vault/graph`: graph nodes and resolved edges
 
 Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. The client retains its unsaved local version rather than silently overwriting either copy.
 
@@ -68,6 +81,8 @@ The UI starts with a local cache so the editor can render immediately. After the
 - Local-only note IDs not already present remotely are uploaded.
 - Content edits are debounced and sent with the last known revision.
 - Failed syncs and revision conflicts are surfaced in the status bar.
+
+Note creation and updates rebuild the derived search, tag, and wiki-link indexes. Folder renames snapshot affected notes and increment their revisions. Empty folders are persistent records rather than visual artifacts.
 
 The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
 

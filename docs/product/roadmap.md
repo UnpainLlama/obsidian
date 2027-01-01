@@ -10,8 +10,7 @@ The work is staged so each layer can be reviewed before the next one is built.
 6. Single-owner access protection and D1 schema.
 7. File explorer and document management.
 8. Markdown editor and reading view.
-9. Search, tags, links and backlinks.
-10. Graph visualization.
+9. Search, tags, links, backlinks and graph visualization.
 11. Canvas workspace.
 12. Bases and structured views.
 13. Productivity tools, templates, command palette and settings.
