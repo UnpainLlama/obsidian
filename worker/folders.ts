@@ -82,9 +82,7 @@ folders.post("/", async (context) => {
 
   const now = new Date().toISOString();
   const statements = folderStatements(database, path, now);
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
-  }
+  await database.batch(statements);
   const rows = await listFolderRows(database);
   const folder = rows.find((row) => row.path === path);
   return context.json({ folder: folder ? {
@@ -153,8 +151,19 @@ folders.patch("/", async (context) => {
     );
   }
 
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
+  const bindingCount = (newParent ? newParent.split("/").length * 5 : 0) + 4 + 6 + subtree.length * 5;
+  const statementCount = statements.length + subtree.length;
+  if (bindingCount > 4500 || statementCount > 2000) {
+    return context.json({
+      error: "FOLDER_MOVE_TOO_LARGE",
+      message: "This folder tree is too large for one safe atomic move. No changes were made; split the move into smaller subfolders.",
+    }, 413);
+  }
+  try {
+    await database.batch(statements);
+  } catch (error) {
+    console.error("Atomic folder move rolled back", error);
+    return context.json({ error: "FOLDER_MOVE_FAILED", message: "The folder move was rolled back. No partial move was committed." }, 400);
   }
 
   try { await rebuildVaultIndexes(database); } catch (error) { console.error("Folder move index refresh failed", error); }
