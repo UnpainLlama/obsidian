@@ -109,6 +109,8 @@ function ToolbarButton({
 
 export default function App() {
   const [notes, setNotes] = useState<NoteDocument[]>(() => readLocal(NOTES_KEY, starterNotes));
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
   const [trashNotes, setTrashNotes] = useState<NoteDocument[]>([]);
   const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
@@ -202,7 +204,7 @@ export default function App() {
 
     async function connectToD1() {
       try {
-        const cached = readLocal<NoteDocument[]>(NOTES_KEY, starterNotes);
+        let cached = notesRef.current;
         let remote = await listNotes();
         let indexWarning = "";
         try {
@@ -212,35 +214,47 @@ export default function App() {
           console.warn("Vault index rebuild was skipped; the existing index remains available.", error);
         }
 
+        // Read the latest React state after network I/O, not just the cache
+        // snapshot captured when the connection attempt began.
+        cached = notesRef.current;
         if (remote.length === 0) {
           const seed = cached.length > 0 ? cached : starterNotes;
-          for (const note of seed) {
-            await createRemoteNote(note);
-          }
+          for (const note of seed) await createRemoteNote(note);
           remote = await listNotes();
         } else {
           const remoteIds = new Set(remote.map((note) => note.id));
           const localOnly = cached.filter((note) => !remoteIds.has(note.id));
-          const overlappingChanges = cached.some((localNote) => {
-            const remoteNote = remote.find((candidate) => candidate.id === localNote.id);
-            return remoteNote && noteSignature(localNote) !== noteSignature(remoteNote);
-          });
-
-          if (overlappingChanges) {
-            try {
-              localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(cached));
-            } catch {
-              // The remote D1 copy remains authoritative; cache backup is best-effort.
-            }
-          }
-
-          for (const note of localOnly) {
-            await createRemoteNote(note);
-          }
+          for (const note of localOnly) await createRemoteNote(note);
           if (localOnly.length > 0) remote = await listNotes();
         }
 
         if (!active) return;
+
+        // Any remaining mismatch means a local edit raced the connection, or
+        // the browser and D1 already contained different versions. Keep the
+        // browser copy open and save both sides before allowing another sync.
+        cached = notesRef.current;
+        const remoteById = new Map(remote.map((note) => [note.id, note]));
+        const unresolvedLocal = cached.filter((localNote) => {
+          const remoteNote = remoteById.get(localNote.id);
+          return !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
+        });
+        if (unresolvedLocal.length > 0) {
+          let snapshotsSaved = true;
+          try {
+            localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(cached));
+            localStorage.setItem(`${NOTES_KEY}.d1-conflict-copy`, JSON.stringify(remote));
+          } catch {
+            snapshotsSaved = false;
+          }
+          setNotes(cached);
+          setStorageMode(snapshotsSaved ? "local" : "unavailable");
+          setSaveStatus("error");
+          setNotice(snapshotsSaved
+            ? "Sync paused: local notes differ from the server. Both copies were preserved in this browser; review the recovery snapshots before reconnecting."
+            : "Sync paused: local notes differ from the server. The local copy remains open in this tab, but a recovery snapshot could not be saved. Do not reload or clear browser data.");
+          return;
+        }
 
         const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
         syncedNotesRef.current = new Map(
