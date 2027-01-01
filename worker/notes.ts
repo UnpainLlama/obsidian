@@ -29,8 +29,9 @@ function invalidInput(message: string) {
 
 function normalizeFolderPath(value: string): string | null {
   if (!value || value.length > 500) return null;
-  const parts = value.split("/").map((part) => part.trim());
-  if (parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
+  const normalizedInput = value.replaceAll("\\\\", "/").replace(/^\\/+|\\/+$/g, "");
+  const parts = normalizedInput.split("/").map((part) => part.trim());
+  if (!normalizedInput || parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
   if (parts.some((part) =>
     part === "." || part === ".." || part.length > 120 ||
     part.split("").some((character) => {
