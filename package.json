@@ -1,0 +1,33 @@
+{
+  "name": "obsidian-pentest-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Single-owner Obsidian-inspired pentesting knowledge workspace on Cloudflare Workers",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
+    "cf-typegen": "wrangler types",
+    "preview": "npm run build && vite preview",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "4.11.1",
+    "react": "19.2.1",
+    "react-dom": "19.2.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.52.1",
+    "@types/node": "24.10.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.1.1",
+    "typescript": "5.9.3",
+    "vite": "^7.0.0",
+    "wrangler": "4.136.1"
+  }
+}
