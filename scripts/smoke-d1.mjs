@@ -188,7 +188,7 @@ async function run() {
   // Force an over-budget rebuild (2000 distinct links) and verify the old
   // indexes remain usable because a rejected rebuild must not clear them.
   const oversizedIndexId = "ci-index-limit-" + randomUUID();
-  const oversizedIndexContent = Array.from({ length: 2000 }, (_, index) => `[[Missing-Target-${index}]]`).join("\\n");
+  const oversizedIndexContent = Array.from({ length: 2000 }, (_, index) => `[[Missing-Target-${index}]]`).join("\n");
   const oversizedIndexCreate = await fetchWithTimeout(origin + "/api/notes", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: oversizedIndexId, title: "Index limit fixture.md", folderPath: "Research/Network", content: oversizedIndexContent }),
