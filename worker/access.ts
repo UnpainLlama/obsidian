@@ -31,6 +31,12 @@ function decodeBase64Url(value: string): Uint8Array {
   return bytes;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function decodeJsonPart<T>(value: string): T {
   return JSON.parse(new TextDecoder().decode(decodeBase64Url(value))) as T;
 }
@@ -84,7 +90,7 @@ async function verifyAccessToken(
   const validSignature = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     publicKey,
-    decodeBase64Url(parts[2]),
+    toArrayBuffer(decodeBase64Url(parts[2])),
     new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
   );
   if (!validSignature) return false;

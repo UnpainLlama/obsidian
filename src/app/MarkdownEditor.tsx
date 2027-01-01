@@ -1,7 +1,8 @@
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown } from "@codemirror/lang-markdown";
+import { EditorView } from "@codemirror/view";
 
-const markdownExtensions = [markdown()];
+const markdownExtensions = [markdown(), EditorView.lineWrapping];
 
 export function MarkdownEditor({
   value,
@@ -29,7 +30,6 @@ export function MarkdownEditor({
           bracketMatching: true,
           closeBrackets: true,
           highlightSelectionMatches: true,
-          lineWrapping: true,
           tabSize: 2,
         }}
       />

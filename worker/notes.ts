@@ -9,8 +9,6 @@ type NoteInput = {
   content: string;
 };
 
-type UpdateInput = NoteInput & { expectedRevision: number };
-
 const notes = new Hono<{ Bindings: WorkerEnvironment }>();
 
 notes.use("*", async (context, next) => {
