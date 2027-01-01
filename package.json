@@ -13,8 +13,8 @@
     "typecheck": "tsc -b --pretty false",
     "cf-typegen": "wrangler types",
     "db:create": "wrangler d1 create obsidian-vault",
-    "db:migrate:local": "wrangler d1 migrations apply obsidian-vault --local --yes",
-    "db:migrate:remote": "wrangler d1 migrations apply obsidian-vault --remote --yes",
+    "db:migrate:local": "wrangler d1 migrations apply obsidian-vault --local",
+    "db:migrate:remote": "wrangler d1 migrations apply obsidian-vault --remote",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy"
   },
