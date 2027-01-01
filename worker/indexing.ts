@@ -67,12 +67,19 @@ function splitFolderPath(path: string): string[] {
 export async function ensureFolderPath(database: D1Database, folderPath: string): Promise<void> {
   const parts = splitFolderPath(folderPath);
   if (parts.length === 0) return;
+  if (folderPath.length > 500 || parts.length > 20) {
+    throw new Error("Folder paths are limited to 500 characters and 20 levels.");
+  }
   const now = new Date().toISOString();
   const statements: D1PreparedStatement[] = [];
   let path = "";
   for (const part of parts) {
-    if (part.length > 120 || part === "." || part === "..") {
-      throw new Error("Folder names must be between 1 and 120 characters and cannot be dot segments.");
+    if (part.length > 120 || part === "." || part === ".." ||
+        part.split("").some((character) => {
+          const code = character.charCodeAt(0);
+          return code < 32 || code === 127;
+        })) {
+      throw new Error("Folder names must be between 1 and 120 safe characters and cannot be dot segments.");
     }
     const parentPath = path;
     path = path ? `${path}/${part}` : part;
