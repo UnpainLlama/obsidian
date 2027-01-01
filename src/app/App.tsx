@@ -66,10 +66,10 @@ function buildFolderTree(notes: NoteDocument[], folderPaths: string[] = []): Fol
 }
 
 function extractMarkdownTags(content: string): string[] {
-  const plain = content.replace(/\x60\x60\x60[\\s\\S]*?\x60\x60\x60/g, " ").replace(/\x60[^\x60]*\x60/g, " ");
-  return [...new Set([...plain.matchAll(/(?:^|[\\s(])#([\\p{L}][\\p{L}\\p{N}_/-]{0,63})/gu)].map((match) => match[1].replace(/\\/+$/g, "").toLowerCase()).filter(Boolean))];
+  const plain = content.replace(/\x60{3}[\s\S]*?\x60{3}/g, " ").replace(/\x60[^\x60]*\x60/g, " ");
+  const matches = plain.matchAll(/(?:^|[\s(])#([\p{L}][\p{L}\p{N}_/-]{0,63})/gu);
+  return [...new Set([...matches].map((match) => match[1].replace(/\/+$/g, "").toLowerCase()).filter(Boolean))];
 }
-
 function noteSignature(note: Pick<NoteDocument, "title" | "folderPath" | "content">): string {
   return JSON.stringify([note.title, note.folderPath, note.content]);
 }

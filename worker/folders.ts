@@ -131,9 +131,8 @@ folders.patch("/", async (context) => {
   }
 
   const newParent = newPath.includes("/") ? newPath.slice(0, newPath.lastIndexOf("/")) : "";
-  const newName = newPath.includes("/") ? newPath.slice(newPath.lastIndexOf("/") + 1) : newPath;
   const now = new Date().toISOString();
-  const statements = folderStatements(database, newParent, now).filter((statement) => newParent !== "") as D1PreparedStatement[];
+  const statements = newParent ? folderStatements(database, newParent, now) : [];
 
   statements.push(
     database.prepare(

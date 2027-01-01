@@ -34,7 +34,7 @@ vault.get("/search", async (context) => {
   let sql = "SELECT n.id, n.title, n.folder_path, n.content, n.revision, n.created_at, n.updated_at, n.deleted_at FROM notes n";
   const binds: (string | number | null)[] = [];
   if (match) {
-    sql += " INNER JOIN note_search s ON s.note_id = n.id";
+    sql += " INNER JOIN note_search ON note_search.note_id = n.id";
   }
   if (tag) {
     sql += " INNER JOIN note_tags nt ON nt.note_id = n.id";
