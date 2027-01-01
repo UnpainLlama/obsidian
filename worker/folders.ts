@@ -24,7 +24,9 @@ folders.use("*", async (context, next) => {
 
 function normalizePath(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 500) return null;
-  const normalizedInput = value.replaceAll("\\\\", "/").replace(/^\\/+|\\/+$/g, "");
+  let normalizedInput = value.split(String.fromCharCode(92)).join("/");
+  while (normalizedInput.startsWith("/")) normalizedInput = normalizedInput.slice(1);
+  while (normalizedInput.endsWith("/")) normalizedInput = normalizedInput.slice(0, -1);
   const parts = normalizedInput.split("/").map((part) => part.trim());
   if (!normalizedInput || parts.length === 0 || parts.length > 20 || parts.some((part) => !part)) return null;
   if (parts.some((part) =>
