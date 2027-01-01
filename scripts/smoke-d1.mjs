@@ -220,6 +220,9 @@ async function run() {
 
   const deleteFolder = await fetchWithTimeout(`${origin}/api/vault/folders?path=${encodeURIComponent("Research/Wireless")}`, { method: "DELETE" });
   await expectStatus(deleteFolder, 200, "Delete empty folder");
+  const remainingFoldersResponse = await fetchWithTimeout(`${origin}/api/vault/folders`);
+  const remainingFolders = (await remainingFoldersResponse.json()).folders.map((folder) => folder.path);
+  console.log("Remaining folder paths after child deletion:", JSON.stringify(remainingFolders.filter((path) => path.startsWith("Research"))));
   const deleteParent = await fetchWithTimeout(`${origin}/api/vault/folders?path=${encodeURIComponent("Research")}`, { method: "DELETE" });
   await expectStatus(deleteParent, 200, "Delete empty parent folder");
 
