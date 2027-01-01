@@ -42,7 +42,7 @@ Use folders for broad organization and links for relationships. A host can link 
 | Templates | Repeatable note structures |
 | Reports | Assessment deliverables |
 
-` + "`Pentest Workspace`" + ` is currently running as a local interface prototype. Notes are stored in this browser until the D1 and R2 persistence phases are implemented.
+Pentest Workspace is currently running as a local interface prototype. Notes are stored in this browser until the D1 and R2 persistence phases are implemented.
 `,
   },
   {
@@ -184,38 +184,35 @@ A structured place for methodology notes and test observations.
     title: "Command Reference.md",
     folderPath: "Knowledge / Command Reference",
     updatedAt: "2027-01-01T12:10:00.000Z",
-    content: `# Command Reference
-
-Store commands with their purpose, assumptions, safe execution context, and example output.
-
-## Command entry template
-
-```text
-Name:
-Purpose:
-Environment:
-Authorization / scope:
-Command:
-Important options:
-Expected output:
-Interpretation:
-Related notes:
-```
-
-## Example: inspect local network interface configuration
-
-```bash
-ip address
-```
-
-**Purpose:** Review the addresses configured on the local machine.
-
-**Context:** Local system administration and lab preparation.
-
-## Documentation rule
-
-A command without context is difficult to reuse safely. Record what it does, where it is appropriate, and what its output means.
-`,
+    content: [
+      "# Command Reference",
+      "",
+      "Store commands with their purpose, assumptions, safe execution context, and example output.",
+      "",
+      "## Command entry template",
+      "",
+      "- Name",
+      "- Purpose",
+      "- Environment",
+      "- Authorization / scope",
+      "- Command",
+      "- Important options",
+      "- Expected output",
+      "- Interpretation",
+      "- Related notes",
+      "",
+      "## Example: inspect local network interface configuration",
+      "",
+      "`ip address`",
+      "",
+      "**Purpose:** Review the addresses configured on the local machine.",
+      "",
+      "**Context:** Local system administration and lab preparation.",
+      "",
+      "## Documentation rule",
+      "",
+      "A command without context is difficult to reuse safely. Record what it does, where it is appropriate, and what its output means.",
+    ].join("\n"),
   },
   {
     id: "report",

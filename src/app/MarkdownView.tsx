@@ -61,7 +61,7 @@ export function MarkdownView({
     if (heading) {
       const level = heading[1].length;
       const content = inline(heading[2], onInternalLink);
-      const id = `heading-${blocks.length}`;
+      const id = `heading-${headingIndex++}`;
       if (level === 1) blocks.push(<h1 id={id} key={id}>{content}</h1>);
       else if (level === 2) blocks.push(<h2 id={id} key={id}>{content}</h2>);
       else if (level === 3) blocks.push(<h3 id={id} key={id}>{content}</h3>);

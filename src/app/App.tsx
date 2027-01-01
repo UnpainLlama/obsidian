@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
@@ -75,7 +75,7 @@ function ToolbarButton({
   label: string;
   icon: IconName;
   active?: boolean;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   className?: string;
 }) {
   return (
@@ -325,7 +325,7 @@ export default function App() {
     );
   };
 
-  const openContextMenu = (event: React.MouseEvent, noteId?: string) => {
+  const openContextMenu = (event: MouseEvent, noteId?: string) => {
     event.preventDefault();
     setContextMenu({ x: Math.min(event.clientX, window.innerWidth - 220), y: Math.min(event.clientY, window.innerHeight - 250), noteId });
   };
@@ -457,7 +457,7 @@ export default function App() {
               <ToolbarButton label={leftOpen ? "Hide left sidebar" : "Show left sidebar"} icon={leftOpen ? "panelLeftClose" : "panelLeft"} onClick={() => setLeftOpen((value) => !value)} />
               <ToolbarButton label={splitMode ? "Close split pane" : "Split right"} icon="split" active={splitMode} onClick={() => { setSplitMode((value) => !value); setSecondaryId(null); }} />
               <ToolbarButton label={rightOpen ? "Hide right sidebar" : "Show right sidebar"} icon={rightOpen ? "panelRightClose" : "panelRight"} onClick={() => setRightOpen((value) => !value)} />
-              <ToolbarButton label="More note actions" icon="more" onClick={(event) => openContextMenu(event as unknown as React.MouseEvent, selectedId)} />
+              <ToolbarButton label="More note actions" icon="more" onClick={(event) => openContextMenu(event, selectedId)} />
             </div>
           </div>
 
@@ -545,7 +545,7 @@ export default function App() {
             <div className="right-panel-content">
               <div className="panel-section-heading">HEADINGS IN THIS NOTE</div>
               {headings.map((heading, index) => (
-                <button className="outline-row" type="button" key={`${heading}-${index}`} onClick={() => document.getElementById(`heading-${index + 1}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+                <button className="outline-row" type="button" key={`${heading}-${index}`} onClick={() => document.getElementById(`heading-${index}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
                   <span className="outline-marker" />{heading}
                 </button>
               ))}
