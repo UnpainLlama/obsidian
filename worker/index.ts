@@ -9,6 +9,17 @@ import type { WorkerEnvironment } from "./types";
 const app = new Hono<{ Bindings: WorkerEnvironment }>();
 
 app.use("/api/*", async (context, next) => {
+  const setSecurityHeaders = () => {
+    context.header("Cache-Control", "private, no-store");
+    context.header("X-Content-Type-Options", "nosniff");
+    context.header("X-Frame-Options", "DENY");
+    context.header("Referrer-Policy", "no-referrer");
+    context.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    context.header("Cross-Origin-Resource-Policy", "same-origin");
+    context.header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+  };
+  setSecurityHeaders();
+
   const method = context.req.method.toUpperCase();
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
     const request = context.req.raw;
@@ -19,20 +30,16 @@ app.use("/api/*", async (context, next) => {
       return context.json({ error: "CROSS_ORIGIN_MUTATION_BLOCKED" }, 403);
     }
     const isAttachmentUpload = method === "POST" && /^\/api\/evidence\/records\/[^/]+\/attachments$/.test(url.pathname);
-    const contentType = (request.headers.get("Content-Type") ?? "").toLowerCase();
-    if (method !== "DELETE" && !contentType.includes("application/json") &&
-        !(isAttachmentUpload && contentType.startsWith("multipart/form-data;"))) {
-      return context.json({ error: "UNSUPPORTED_MEDIA_TYPE", message: "Mutations must use application/json or the evidence multipart upload endpoint." }, 415);
+    const contentType = (request.headers.get("Content-Type") ?? "").toLowerCase().split(";", 1)[0].trim();
+    const validJson = contentType === "application/json";
+    const validMultipart = isAttachmentUpload && contentType === "multipart/form-data";
+    if (method !== "DELETE" && request.body !== null && !validJson && !validMultipart) {
+      return context.json({ error: "UNSUPPORTED_MEDIA_TYPE", message: "Mutations with a body must use application/json or the evidence multipart upload endpoint." }, 415);
     }
   }
+
   await next();
-  context.header("Cache-Control", "private, no-store");
-  context.header("X-Content-Type-Options", "nosniff");
-  context.header("X-Frame-Options", "DENY");
-  context.header("Referrer-Policy", "no-referrer");
-  context.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-  context.header("Cross-Origin-Resource-Policy", "same-origin");
-  context.header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'");
+  setSecurityHeaders();
 });
 
 app.get("/api/health", (context) =>
