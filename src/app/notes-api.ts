@@ -79,12 +79,17 @@ export class NotesApiError extends Error {
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const method = (init?.method ?? "GET").toUpperCase();
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
+  const requestBody = init?.body ?? (["POST", "PUT", "PATCH"].includes(method) ? "{}" : undefined);
   try {
     response = await fetch(url, {
       ...init,
+      method,
+      body: requestBody,
       headers: {
         Accept: "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(requestBody !== undefined && !isFormData ? { "Content-Type": "application/json" } : {}),
         ...init?.headers,
       },
     });
