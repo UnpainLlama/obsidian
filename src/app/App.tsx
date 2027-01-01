@@ -140,6 +140,11 @@ export default function App() {
         event.preventDefault();
         setCommandOpen(true);
         setCommandQuery("");
+      } else if (modifier && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSidebarTab("search");
+        setLeftOpen(true);
+        setMobilePanel(true);
       } else if (modifier && event.key.toLowerCase() === "n") {
         event.preventDefault();
         createNote();
@@ -165,6 +170,10 @@ export default function App() {
   useEffect(() => {
     if (commandOpen) commandInputRef.current?.focus();
   }, [commandOpen]);
+
+  useEffect(() => {
+    if (sidebarTab === "search" && leftOpen) searchInputRef.current?.focus();
+  }, [sidebarTab, leftOpen]);
 
   useEffect(() => {
     if (!notice) return;
@@ -245,7 +254,10 @@ export default function App() {
     if (!note) return;
     const copy: NoteDocument = { ...note, id: `note-${crypto.randomUUID()}`, title: `Copy of ${note.title}`, updatedAt: new Date().toISOString() };
     setNotes((current) => [...current, copy]);
-    openNote(copy.id);
+    setOpenTabs((current) => [...current, copy.id]);
+    setSelectedId(copy.id);
+    setEditing(false);
+    setContextMenu(null);
     setNotice("Note duplicated");
   }
 
