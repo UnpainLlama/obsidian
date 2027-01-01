@@ -14,17 +14,20 @@
 - Keep the frontend in `src` and the Hono Worker in `worker`.
 - Use Cloudflare Workers and the official Vite plugin.
 - Use D1 for structured records and R2 for binary attachments.
-- Enforce access checks and validation in the Worker.
+- Enforce owner-only access and input validation in the Worker, not in the browser.
 - Keep secrets out of source control and frontend bundles.
 - Keep API routes under `/api/`.
-- Add schema changes as versioned database migrations.
-- Use small typed modules and tests for non-trivial behavior.
+- Add schema changes as versioned SQL migrations.
+- Note updates must use optimistic revision checks; never silently overwrite a newer remote version.
+- Keep local browser data as a cache/fallback, not as the authoritative production database.
 
-## Product architecture
+## Security model
 
-- The owner has one personal workspace/vault. Do not build membership or tenant management.
-- Sensitive evidence and secrets require explicit security design; ordinary server-side storage is not end-to-end encryption.
-- Offline editing and conflict handling must be explicit; never silently overwrite newer data.
+- Cloudflare Access protects the one owner's site.
+- The Worker validates the Access JWT signature and expected owner email.
+- Local bypass is permitted only on loopback hosts with `ALLOW_LOCAL_DEV=true`.
+- No user, organization, team, membership, or tenant tables exist.
+- Sensitive evidence and secrets require a separate encryption/retention design.
 - Pentesting integrations are for authorized assessment workflows. The Cloudflare Worker is not a scanning machine.
 
 ## Workflow
@@ -32,4 +35,4 @@
 - Read architecture documentation before changing foundational decisions.
 - Update documentation when architecture or product behavior changes.
 - Run typecheck/build/tests when available and report checks that could not be run.
-- Do not claim deployment success unless Cloudflare confirms it.
+- Do not claim a deployment succeeded unless Cloudflare confirms it.

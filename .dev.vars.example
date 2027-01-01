@@ -1,0 +1,2 @@
+# Local-only bypass. The Worker accepts this only for localhost/127.0.0.1/::1.
+ALLOW_LOCAL_DEV=true

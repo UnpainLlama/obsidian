@@ -1,0 +1,72 @@
+# D1 persistence and single-owner access
+
+## Data model
+
+The first migration creates:
+- `notes`: the owner's Markdown notes and folder paths
+- `note_revisions`: immutable snapshots captured before each successful update
+
+There are deliberately no user, organization, membership, team, or tenant tables.
+
+## Local D1 setup
+
+1. Copy `.dev.vars.example` to `.dev.vars`.
+2. Install dependencies with `npm install`.
+3. Apply the migration to Wrangler's local D1 database:
+
+```sh
+npm run db:migrate:local
+npm run dev
+```
+
+The local-only Access bypass is accepted only for loopback hostnames and only when `ALLOW_LOCAL_DEV=true` is set in `.dev.vars`. Never set that variable in production.
+
+## Create the remote database
+
+Create the D1 database:
+
+```sh
+npm run db:create
+```
+
+Wrangler prints a real database UUID. Replace the all-zero placeholder `database_id` in `wrangler.jsonc` with that UUID, then apply the migration:
+
+```sh
+npm run db:migrate:remote
+```
+
+The placeholder UUID is only for local development. Do not deploy it.
+
+## Single-owner production access
+
+Protect the site's hostname with a Cloudflare Access self-hosted application. Configure an Allow policy for the one owner's email address. The Worker independently validates the Access JWT signature, issuer, audience, expiry, and email claim before any notes API request is accepted.
+
+Set these Worker variables/secrets in the production environment:
+
+- `CF_ACCESS_TEAM_DOMAIN`: your Access team domain, for example `example.cloudflareaccess.com`
+- `CF_ACCESS_AUD`: the Access application's Audience (AUD) tag
+- `OWNER_EMAIL`: the one owner's exact email address
+
+Use Cloudflare dashboard Worker variables/secrets or Wrangler secrets. Do not commit real values. If these settings are absent, private note APIs fail closed with `ACCESS_NOT_CONFIGURED`.
+
+## API
+
+- `GET /api/notes`: list active notes
+- `POST /api/notes`: create a note (idempotent for a previously-created ID)
+- `GET /api/notes/:id`: get one active note
+- `PUT /api/notes/:id`: update using `expectedRevision`
+- `DELETE /api/notes/:id`: soft-delete a note
+- `GET /api/notes/:id/revisions`: list revision metadata
+
+Updates use optimistic concurrency. A stale `expectedRevision` returns HTTP 409 and the current remote note. The client retains its unsaved local version rather than silently overwriting either copy.
+
+## Browser behavior
+
+The UI starts with a local cache so the editor can render immediately. After the API connects:
+- An empty D1 database is seeded from the local starter notes/cache.
+- An existing D1 database is treated as canonical.
+- Local-only note IDs not already present remotely are uploaded.
+- Content edits are debounced and sent with the last known revision.
+- Failed syncs and revision conflicts are surfaced in the status bar.
+
+The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.

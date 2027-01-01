@@ -1,6 +1,8 @@
 import { Hono } from "hono";
+import notes from "./notes";
+import type { WorkerEnvironment } from "./types";
 
-const app = new Hono();
+const app = new Hono<{ Bindings: WorkerEnvironment }>();
 
 app.get("/api/health", (context) =>
   context.json({
@@ -8,14 +10,16 @@ app.get("/api/health", (context) =>
     application: "obsidian-pentest-workspace",
     productMode: "single-owner",
     runtime: "cloudflare-workers",
+    persistence: context.env.DB ? "d1-configured" : "d1-unconfigured",
   }),
 );
+
+app.route("/api/notes", notes);
 
 app.notFound((context) => {
   if (context.req.path.startsWith("/api/")) {
     return context.json({ error: "API route not found" }, 404);
   }
-
   return context.json({ error: "Not found" }, 404);
 });
 
