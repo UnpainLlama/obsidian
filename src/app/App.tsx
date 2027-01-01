@@ -257,6 +257,32 @@ export default function App() {
         }
 
         const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
+
+        // Sidebar requests above are also asynchronous. Check once more just
+        // before replacing React state so edits during those requests survive.
+        const latestLocal = notesRef.current;
+        const latestRemoteById = new Map(remote.map((note) => [note.id, note]));
+        const changedDuringSidebarLoad = latestLocal.some((localNote) => {
+          const remoteNote = latestRemoteById.get(localNote.id);
+          return !remoteNote || noteSignature(localNote) !== noteSignature(remoteNote);
+        });
+        if (changedDuringSidebarLoad) {
+          let snapshotsSaved = true;
+          try {
+            localStorage.setItem(`${NOTES_KEY}.pre-d1-backup`, JSON.stringify(latestLocal));
+            localStorage.setItem(`${NOTES_KEY}.d1-conflict-copy`, JSON.stringify(remote));
+          } catch {
+            snapshotsSaved = false;
+          }
+          setNotes(latestLocal);
+          setStorageMode(snapshotsSaved ? "local" : "unavailable");
+          setSaveStatus("error");
+          setNotice(snapshotsSaved
+            ? "Sync paused: local notes changed while the server connection was opening. Both copies were preserved in this browser; review the recovery snapshots before reconnecting."
+            : "Sync paused: local notes changed while the server connection was opening. The local copy remains open in this tab, but a recovery snapshot could not be saved. Do not reload or clear browser data.");
+          return;
+        }
+
         syncedNotesRef.current = new Map(
           remote.map((note) => [note.id, {
             revision: note.revision,
