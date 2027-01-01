@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { requireOwnerAccess } from "./access";
 import { rebuildVaultIndexes } from "./indexing";
-import type { NoteRow, WorkerEnvironment } from "./types";
+import type { D1PreparedStatement, SqlValue, NoteRow, WorkerEnvironment } from "./types";
 
 const vault = new Hono<{ Bindings: WorkerEnvironment }>();
 
@@ -11,6 +11,120 @@ vault.use("*", async (context, next) => {
     return context.json({ error: access.code, message: access.message }, access.status);
   }
   await next();
+});
+
+
+type BackupSpec = {
+  key: string;
+  table: string;
+  columns: string[];
+  nullable?: string[];
+  numeric?: string[];
+};
+const backupSpecs: BackupSpec[] = [
+  { key: "folders", table: "folders", columns: ["path","name","parent_path","created_at","updated_at"] },
+  { key: "notes", table: "notes", columns: ["id","title","folder_path","content","revision","created_at","updated_at","deleted_at"], nullable: ["deleted_at"], numeric: ["revision"] },
+  { key: "noteRevisions", table: "note_revisions", columns: ["id","note_id","revision","title","folder_path","content","created_at"], numeric: ["revision"] },
+  { key: "engagements", table: "engagements", columns: ["id","name","scope_summary","status","start_date","end_date","created_at","updated_at","deleted_at"], nullable: ["start_date","end_date","deleted_at"] },
+  { key: "findings", table: "findings", columns: ["id","engagement_id","note_id","title","severity","status","target","summary","impact","remediation","created_at","updated_at","deleted_at"], nullable: ["engagement_id","note_id","deleted_at"] },
+  { key: "assets", table: "assets", columns: ["id","engagement_id","kind","identifier","normalized_key","scope_status","criticality","description","created_at","updated_at","deleted_at"], nullable: ["engagement_id","deleted_at"] },
+  { key: "findingAssets", table: "finding_assets", columns: ["finding_id","asset_id","created_at"] },
+  { key: "observations", table: "observations", columns: ["id","engagement_id","asset_id","note_id","title","details","observation_type","status","observed_at","created_at","updated_at","deleted_at"], nullable: ["engagement_id","asset_id","note_id","observed_at","deleted_at"] },
+  { key: "evidenceRecords", table: "evidence_records", columns: ["id","finding_id","note_id","title","description","evidence_type","captured_at","created_at","updated_at","deleted_at"], nullable: ["finding_id","note_id","captured_at","deleted_at"] },
+  { key: "remediationActions", table: "remediation_actions", columns: ["id","finding_id","title","owner_label","due_date","status","verification_note","created_at","updated_at","deleted_at"], nullable: ["due_date","deleted_at"] },
+  { key: "testCases", table: "test_cases", columns: ["id","name","category","objective","prerequisites","procedure","expected_result","safety_notes","created_at","updated_at","deleted_at"], nullable: ["deleted_at"] },
+  { key: "testCaseRuns", table: "test_case_runs", columns: ["id","test_case_id","engagement_id","asset_id","status","notes","run_at","created_at"], nullable: ["engagement_id","asset_id"] },
+  { key: "basesViews", table: "bases_views", columns: ["id","name","resource_type","description","filters_json","sort_json","created_at","updated_at","deleted_at"], nullable: ["deleted_at"] },
+  { key: "canvases", table: "canvases", columns: ["id","title","note_id","viewport_json","created_at","updated_at","deleted_at"], nullable: ["note_id","deleted_at"] },
+  { key: "canvasNodes", table: "canvas_nodes", columns: ["id","canvas_id","node_type","reference_id","content","x","y","width","height","color","created_at","updated_at"], nullable: ["reference_id"], numeric: ["x","y","width","height"] },
+  { key: "canvasEdges", table: "canvas_edges", columns: ["id","canvas_id","from_node","to_node","label","created_at"] },
+];
+
+vault.get("/export", async (context) => {
+  const database = context.env.DB;
+  if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const data: Record<string, unknown[]> = {};
+  for (const spec of backupSpecs) {
+    const result = await database.prepare("SELECT " + spec.columns.join(", ") + " FROM " + spec.table).all();
+    data[spec.key] = result.results ?? [];
+  }
+  const backup = {
+    format: "pentest-vault-backup",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    productMode: "single-owner",
+    evidenceBinaryFilesIncluded: false,
+    data,
+  };
+  context.header("Cache-Control", "private, no-store");
+  context.header("Content-Disposition", 'attachment; filename="pentest-vault-backup.json"');
+  return context.json(backup);
+});
+
+vault.post("/import", async (context) => {
+  const database = context.env.DB;
+  if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  let raw: unknown;
+  try { raw = await context.req.json(); } catch { return context.json({ error: "INVALID_BACKUP", message: "Backup must be valid JSON." }, 400); }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return context.json({ error: "INVALID_BACKUP" }, 400);
+  const record = raw as Record<string, unknown>;
+  const data = record.data;
+  if (record.format !== "pentest-vault-backup" || record.schemaVersion !== 1 || !data || typeof data !== "object" || Array.isArray(data)) {
+    return context.json({ error: "UNSUPPORTED_BACKUP", message: "Expected a Pentest Vault backup with schema version 1." }, 400);
+  }
+  if (JSON.stringify(raw).length > 8_000_000) return context.json({ error: "BACKUP_TOO_LARGE", message: "Backup imports are limited to 8 MB per request." }, 413);
+  const source = data as Record<string, unknown>;
+  const normalized = new Map<string, Array<Record<string, unknown>>>();
+  let totalRows = 0;
+  for (const spec of backupSpecs) {
+    const value = source[spec.key] ?? [];
+    if (!Array.isArray(value) || value.length > 5000) return context.json({ error: "INVALID_BACKUP_TABLE", message: "Backup table " + spec.key + " must be an array of at most 5,000 rows." }, 400);
+    const rows: Array<Record<string, unknown>> = [];
+    for (const item of value) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return context.json({ error: "INVALID_BACKUP_ROW", message: "Invalid row in " + spec.key + "." }, 400);
+      const row = item as Record<string, unknown>;
+      for (const column of spec.columns) {
+        const valueForColumn = row[column];
+        if (valueForColumn === undefined) {
+          if (!spec.nullable?.includes(column)) return context.json({ error: "INVALID_BACKUP_ROW", message: "Missing " + column + " in " + spec.key + "." }, 400);
+        } else if (valueForColumn !== null && typeof valueForColumn !== "string" && typeof valueForColumn !== "number") {
+          return context.json({ error: "INVALID_BACKUP_ROW", message: "Unsupported value for " + column + " in " + spec.key + "." }, 400);
+        } else if (typeof valueForColumn === "number" && (!Number.isFinite(valueForColumn) || (spec.numeric?.includes(column) && !Number.isInteger(valueForColumn) && !["x","y","width","height"].includes(column)))) {
+          return context.json({ error: "INVALID_BACKUP_ROW", message: "Invalid numeric value in " + spec.key + "." }, 400);
+        }
+      }
+      rows.push(row);
+    }
+    totalRows += rows.length;
+    normalized.set(spec.key, rows);
+  }
+  if (totalRows > 5000) return context.json({ error: "BACKUP_TOO_MANY_ROWS", message: "A backup may contain at most 5,000 records per import." }, 413);
+
+  const imported: Record<string, number> = {};
+  const skipped: Record<string, number> = {};
+  for (const spec of backupSpecs) {
+    const rows = normalized.get(spec.key) ?? [];
+    const placeholders = spec.columns.map(() => "?").join(", ");
+    const statementSql = "INSERT INTO " + spec.table + " (" + spec.columns.join(", ") + ") VALUES (" + placeholders + ") ON CONFLICT DO NOTHING";
+    const statements: D1PreparedStatement[] = [];
+    for (const row of rows) {
+      const values: SqlValue[] = spec.columns.map((column) => {
+        const item = row[column];
+        return item === undefined ? null : item as SqlValue;
+      });
+      statements.push(database.prepare(statementSql).bind(...values));
+    }
+    let count = 0;
+    for (let offset = 0; offset < statements.length; offset += 60) {
+      const result = await database.batch(statements.slice(offset, offset + 60));
+      count += result.reduce((sum, item) => sum + item.meta.changes, 0);
+    }
+    imported[spec.key] = count;
+    skipped[spec.key] = rows.length - count;
+  }
+  await rebuildVaultIndexes(database);
+  context.header("Cache-Control", "private, no-store");
+  return context.json({ ok: true, strategy: "additive-no-overwrite", imported, skipped, evidenceBinaryFilesRestored: 0 });
 });
 
 vault.post("/reindex", async (context) => {
