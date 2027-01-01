@@ -108,11 +108,11 @@ async function listAllNotePages(path: string): Promise<PersistedNote[]> {
   const notes: PersistedNote[] = [];
   let cursor: string | null = null;
   do {
-    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-    const result = await request<NoteListResponse>(path + query);
+    const query: string = cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`;
+    const result: NoteListResponse = await request<NoteListResponse>(path + query);
     notes.push(...result.notes);
     cursor = result.nextCursor ?? null;
-  } while (cursor);
+  } while (cursor !== null);
   return notes;
 }
 
