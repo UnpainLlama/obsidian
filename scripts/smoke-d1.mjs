@@ -15,36 +15,37 @@ child.stderr.on("data", (chunk) => { childOutput += chunk.toString(); });
 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
+const childClosed = new Promise((resolve) => child.once("close", resolve));
+
 async function stopWorker() {
   if (!child.pid) return;
 
   if (process.platform === "win32") {
-    await stopWorker();
-    return;
+    child.kill("SIGTERM");
+  } else {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      // The process group may already have exited.
+    }
   }
 
-  try {
-    process.kill(-child.pid, "SIGTERM");
-  } catch {
-    // The process group may already have exited.
+  await Promise.race([childClosed, sleep(1200)]);
+
+  if (child.exitCode === null && child.signalCode === null) {
+    if (process.platform === "win32") {
+      child.kill("SIGKILL");
+    } else {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The process group may already have exited.
+      }
+    }
   }
 
-  await sleep(500);
-
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch {
-    // The process group may already have exited.
-  }
-
-  if (child.exitCode === null) {
-    await Promise.race([
-      new Promise((resolve) => child.once("close", resolve)),
-      sleep(1500),
-    ]);
-  }
+  await Promise.race([childClosed, sleep(1500)]);
 }
-
 async function fetchWithTimeout(url, init = {}, timeoutMs = 5000) {
   return fetch(url, {
     ...init,
@@ -155,5 +156,5 @@ try {
   if (childOutput) console.error(childOutput.slice(-12000));
   process.exitCode = 1;
 } finally {
-  child.kill("SIGTERM");
+  await stopWorker();
 }
