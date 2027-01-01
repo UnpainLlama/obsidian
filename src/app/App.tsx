@@ -478,7 +478,7 @@ export default function App() {
               <section className="document-pane">
                 <div className="document-toolbar">
                   <div className="document-breadcrumb">
-                    <span>{selectedNote.folderPath.replaceAll(" / ", "  ›  ")}</span>
+                    <span>{selectedNote.folderPath.replace(/ \/ /g, "  ›  ")}</span>
                     <Icon name="chevronRight" size={12} />
                     <strong>{selectedNote.title}</strong>
                   </div>
