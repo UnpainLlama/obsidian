@@ -494,9 +494,19 @@ async function run() {
   }
   const restoreNow = new Date().toISOString();
   const restoreNote = { id: "ci-restore-" + randomUUID(), title: "Restored backup record.md", folder_path: "CI / Restore", content: "# Imported note\\n\\nThis record was restored from the CI backup fixture.\\n", revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: null };
+  const pageFixtures = Array.from({ length: 23 }, (_, index) => ({
+    id: "ci-page-" + String(index).padStart(2, "0") + "-" + randomUUID(),
+    title: "Pagination fixture " + index + ".md", folder_path: "CI / Restore",
+    content: "Pagination fixture " + index, revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: null,
+  }));
+  const trashPageFixtures = Array.from({ length: 23 }, (_, index) => ({
+    id: "ci-trash-page-" + String(index).padStart(2, "0") + "-" + randomUUID(),
+    title: "Trash pagination fixture " + index + ".md", folder_path: "CI / Restore",
+    content: "Deleted pagination fixture " + index, revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: restoreNow,
+  }));
   const importBackupResponse = await fetchWithTimeout(origin + "/api/vault/import", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, restoreNote] } }),
+    body: JSON.stringify({ ...vaultBackup, data: { ...vaultBackup.data, notes: [...vaultBackup.data.notes, restoreNote, ...pageFixtures, ...trashPageFixtures] } }),
   });
   await expectStatus(importBackupResponse, 200, "Import additive vault backup");
   const importResult = await importBackupResponse.json();
@@ -504,6 +514,30 @@ async function run() {
   const restoredNoteResponse = await fetchWithTimeout(origin + "/api/notes/" + restoreNote.id);
   await expectStatus(restoredNoteResponse, 200, "Read restored note");
   if ((await restoredNoteResponse.json()).note.title !== restoreNote.title) throw new Error("Restored note content did not match the backup.");
+
+  const activeNoteIds = new Set();
+  let activeCursor = "";
+  do {
+    const pageUrl = origin + "/api/notes" + (activeCursor ? "?cursor=" + encodeURIComponent(activeCursor) : "");
+    const pageResponse = await fetchWithTimeout(pageUrl);
+    await expectStatus(pageResponse, 200, "Read paginated active notes");
+    const page = await pageResponse.json();
+    page.notes.forEach((note) => activeNoteIds.add(note.id));
+    activeCursor = page.nextCursor || "";
+  } while (activeCursor);
+  if (!pageFixtures.every((note) => activeNoteIds.has(note.id))) throw new Error("Active note pagination omitted records across pages.");
+
+  const trashNoteIds = new Set();
+  let trashCursor = "";
+  do {
+    const pageUrl = origin + "/api/notes/trash" + (trashCursor ? "?cursor=" + encodeURIComponent(trashCursor) : "");
+    const pageResponse = await fetchWithTimeout(pageUrl);
+    await expectStatus(pageResponse, 200, "Read paginated Trash");
+    const page = await pageResponse.json();
+    page.notes.forEach((note) => trashNoteIds.add(note.id));
+    trashCursor = page.nextCursor || "";
+  } while (trashCursor);
+  if (!trashPageFixtures.every((note) => trashNoteIds.has(note.id))) throw new Error("Trash pagination omitted deleted records across pages.");
   const atomicNote = { id: "ci-atomic-" + randomUUID(), title: "Must roll back.md", folder_path: "CI / Atomic", content: "rollback fixture", revision: 1, created_at: restoreNow, updated_at: restoreNow, deleted_at: null };
   const brokenAttachment = { id: "ci-attachment-" + randomUUID(), evidence_id: "missing-evidence-row", original_filename: "orphan.txt", content_type: "text/plain", size_bytes: 1, sha256: "0".repeat(64), object_key: "evidence/zz/ci-orphan/orphan.txt", created_at: restoreNow, deleted_at: null };
   const atomicFailure = await fetchWithTimeout(origin + "/api/vault/import", {
