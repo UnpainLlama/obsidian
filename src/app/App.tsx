@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
-import { createFolder as createRemoteFolder, createNote as createRemoteNote, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, getNoteLinks, getVaultGraph, listFolders, listNotes, listTags, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateNote as updateRemoteNote, type NoteLinks, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
+import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
 type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags";
-type RightTab = "outline" | "backlinks" | "properties";
+type RightTab = "outline" | "backlinks" | "properties" | "evidence";
 type ThemeMode = "dark" | "light";
 type StorageMode = "connecting" | "d1" | "local" | "unavailable";
 type SaveStatus = "connecting" | "saved" | "saving" | "local" | "conflict" | "error" | "unavailable";
@@ -117,6 +117,12 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [noteLinks, setNoteLinks] = useState<NoteLinks>({ outgoing: [], backlinks: [] });
   const [vaultGraph, setVaultGraph] = useState<VaultGraph>({ nodes: [], edges: [] });
+  const [engagements, setEngagements] = useState<PentestEngagement[]>([]);
+  const [findings, setFindings] = useState<PentestFinding[]>([]);
+  const [evidenceRecords, setEvidenceRecords] = useState<EvidenceRecord[]>([]);
+  const [activeEngagementId, setActiveEngagementId] = useState("");
+  const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const [evidenceBusy, setEvidenceBusy] = useState(false);
   const syncedNotesRef = useRef<Map<string, SyncSnapshot>>(new Map());
   const savingNotesRef = useRef<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState("welcome");
@@ -141,6 +147,7 @@ export default function App() {
   const [mobilePanel, setMobilePanel] = useState(false);
   const commandInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const evidenceFileInputRef = useRef<HTMLInputElement>(null);
 
   const selectedNote = notes.find((note) => note.id === selectedId) ?? notes[0] ?? null;
   const secondaryNote = notes.find((note) => note.id === secondaryId) ?? null;
@@ -350,6 +357,31 @@ export default function App() {
     }).catch((error) => console.warn("Note relationship lookup failed", error));
     return () => { active = false; };
   }, [selectedId, storageMode, notes]);
+
+  useEffect(() => {
+    if (storageMode !== "d1" || !selectedId) {
+      setEngagements([]);
+      setFindings([]);
+      setEvidenceRecords([]);
+      setSelectedFindingId(null);
+      return;
+    }
+    let active = true;
+    void Promise.all([
+      listEngagements(),
+      listFindings({ noteId: selectedId }),
+      listEvidenceRecords({ noteId: selectedId }),
+    ]).then(([remoteEngagements, remoteFindings, remoteRecords]) => {
+      if (!active) return;
+      setEngagements(remoteEngagements);
+      setFindings(remoteFindings);
+      setEvidenceRecords(remoteRecords);
+      setSelectedFindingId((current) => remoteFindings.some((finding) => finding.id === current) ? current : null);
+    }).catch((error) => {
+      if (active) console.warn("Evidence workspace lookup failed", error);
+    });
+    return () => { active = false; };
+  }, [selectedId, storageMode]);
 
   useEffect(() => {
     try { localStorage.setItem("pentest-workspace.bookmarks.v1", JSON.stringify(bookmarks)); } catch { /* Browser storage is optional in this prototype. */ }
@@ -571,6 +603,138 @@ export default function App() {
     }
     setContextMenu(null);
     setNotice(storageMode === "d1" ? "Note moved to deleted items." : "Note removed from this browser.");
+  }
+
+  async function refreshEvidenceWorkspace(noteId: string) {
+    const [remoteEngagements, remoteFindings, remoteRecords] = await Promise.all([
+      listEngagements(),
+      listFindings({ noteId }),
+      listEvidenceRecords({ noteId }),
+    ]);
+    setEngagements(remoteEngagements);
+    setFindings(remoteFindings);
+    setEvidenceRecords(remoteRecords);
+    setSelectedFindingId((current) => remoteFindings.some((finding) => finding.id === current) ? current : null);
+  }
+
+  async function addEngagement() {
+    const name = window.prompt("Engagement name", "Internal Lab Assessment");
+    if (!name?.trim()) return;
+    const scopeSummary = window.prompt("Authorized scope summary", "Systems and applications explicitly approved for testing.");
+    if (scopeSummary === null) return;
+    setEvidenceBusy(true);
+    try {
+      const engagement = await createEngagement({ name: name.trim(), scopeSummary: scopeSummary.trim(), status: "active" });
+      const updated = await listEngagements();
+      setEngagements(updated);
+      setActiveEngagementId(engagement.id);
+      setNotice("Engagement created");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not create engagement.");
+    } finally {
+      setEvidenceBusy(false);
+    }
+  }
+
+  async function addFinding() {
+    if (!selectedNote) return;
+    const title = window.prompt("Finding title", "Example: Missing authorization check");
+    if (!title?.trim()) return;
+    const target = window.prompt("Affected target or asset", "");
+    if (target === null) return;
+    const summary = window.prompt("Finding summary", "");
+    if (summary === null) return;
+    setEvidenceBusy(true);
+    try {
+      const finding = await createFinding({
+        noteId: selectedNote.id,
+        engagementId: activeEngagementId || null,
+        title: title.trim(),
+        target: target.trim(),
+        summary: summary.trim(),
+        severity: "medium",
+      });
+      await refreshEvidenceWorkspace(selectedNote.id);
+      setSelectedFindingId(finding.id);
+      setNotice("Finding created");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not create finding.");
+    } finally {
+      setEvidenceBusy(false);
+    }
+  }
+
+  async function attachEvidenceFile(file: File) {
+    if (!selectedNote) return;
+    const title = window.prompt("Evidence title", file.name);
+    if (!title?.trim()) return;
+    const description = window.prompt("What does this evidence demonstrate?", "");
+    if (description === null) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    const evidenceType = ["png", "jpg", "jpeg", "webp", "gif"].includes(extension ?? "")
+      ? "screenshot" as const
+      : ["log", "txt"].includes(extension ?? "")
+        ? "log" as const
+        : ["har", "json", "xml", "csv"].includes(extension ?? "")
+          ? "request-response" as const
+          : extension === "pdf" || extension === "md"
+            ? "document" as const
+            : "file" as const;
+    setEvidenceBusy(true);
+    try {
+      const record = await createEvidenceRecord({
+        noteId: selectedNote.id,
+        findingId: selectedFindingId,
+        title: title.trim(),
+        description: description.trim(),
+        evidenceType,
+      });
+      const attachment = await uploadEvidenceAttachment(record.id, file);
+      await refreshEvidenceWorkspace(selectedNote.id);
+      setNotice(`Attached ${attachment.filename} · ${(attachment.sizeBytes / 1024).toFixed(1)} KB`);
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Evidence upload failed. Check the file and R2 configuration.");
+      try { await refreshEvidenceWorkspace(selectedNote.id); } catch { /* Keep the original upload error visible. */ }
+    } finally {
+      setEvidenceBusy(false);
+    }
+  }
+
+  async function removeEvidenceAttachment(attachmentId: string) {
+    if (!selectedNote || !window.confirm("Permanently delete this evidence file from R2?")) return;
+    setEvidenceBusy(true);
+    try {
+      await deleteEvidenceAttachment(attachmentId);
+      await refreshEvidenceWorkspace(selectedNote.id);
+      setNotice("Evidence file deleted");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not delete the evidence file.");
+    } finally {
+      setEvidenceBusy(false);
+    }
+  }
+
+  async function removeEvidenceRecord(recordId: string) {
+    if (!selectedNote || !window.confirm("Delete this evidence entry and all of its stored files?")) return;
+    setEvidenceBusy(true);
+    try {
+      await deleteEvidenceRecord(recordId);
+      await refreshEvidenceWorkspace(selectedNote.id);
+      setNotice("Evidence entry deleted");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not delete this evidence entry.");
+    } finally {
+      setEvidenceBusy(false);
+    }
+  }
+
+  async function changeFindingStatus(findingId: string, status: PentestFinding["status"]) {
+    try {
+      await updateFinding(findingId, { status });
+      if (selectedNote) await refreshEvidenceWorkspace(selectedNote.id);
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not update finding status.");
+    }
   }
 
   function openSettings() {
@@ -854,6 +1018,7 @@ export default function App() {
             <button type="button" className={rightTab === "outline" ? "active" : ""} onClick={() => setRightTab("outline")}>Outline</button>
             <button type="button" className={rightTab === "backlinks" ? "active" : ""} onClick={() => setRightTab("backlinks")}>Links</button>
             <button type="button" className={rightTab === "properties" ? "active" : ""} onClick={() => setRightTab("properties")}>Properties</button>
+            <button type="button" className={rightTab === "evidence" ? "active" : ""} onClick={() => setRightTab("evidence")}>Evidence</button>
           </div>
 
           {rightTab === "outline" && (
@@ -893,6 +1058,89 @@ export default function App() {
               <button type="button" className="property-action" onClick={() => toggleBookmark(selectedNote.id)}>
                 <Icon name="star" size={13} /> {bookmarks.includes(selectedNote.id) ? "Remove bookmark" : "Add bookmark"}
               </button>
+            </div>
+          )}
+          {rightTab === "evidence" && selectedNote && (
+            <div className="right-panel-content evidence-panel">
+              <div className="panel-section-heading">PENTEST WORKSPACE</div>
+              {storageMode !== "d1" ? (
+                <div className="evidence-unavailable"><Icon name="lock" size={15} /> Evidence storage requires the authenticated D1 and R2 backend.</div>
+              ) : (
+                <>
+                  <div className="evidence-section-heading">
+                    <span>ENGAGEMENT</span>
+                    <button type="button" className="evidence-icon-action" title="New engagement" onClick={() => void addEngagement()} disabled={evidenceBusy}><Icon name="plus" size={13} /></button>
+                  </div>
+                  <select className="evidence-select" value={activeEngagementId} onChange={(event) => setActiveEngagementId(event.target.value)}>
+                    <option value="">No engagement selected</option>
+                    {engagements.map((engagement) => <option key={engagement.id} value={engagement.id}>{engagement.name} · {engagement.status}</option>)}
+                  </select>
+
+                  <div className="evidence-section-heading">
+                    <span>FINDINGS · {findings.length}</span>
+                    <button type="button" className="evidence-icon-action" title="New finding" onClick={() => void addFinding()} disabled={evidenceBusy}><Icon name="plus" size={13} /></button>
+                  </div>
+                  {findings.map((finding) => (
+                    <div className={selectedFindingId === finding.id ? "finding-card is-selected" : "finding-card"} key={finding.id}>
+                      <button type="button" className="finding-card-select" onClick={() => setSelectedFindingId((current) => current === finding.id ? null : finding.id)}>
+                        <span className={`severity-dot severity-${finding.severity}`} />
+                        <span className="finding-card-copy"><strong>{finding.title}</strong><small>{finding.target || "Target not set"}</small></span>
+                        <small className="finding-evidence-count">{finding.evidenceCount} files</small>
+                      </button>
+                      <div className="finding-card-footer">
+                        <span className={`severity-label severity-text-${finding.severity}`}>{finding.severity}</span>
+                        <select aria-label={`Status for ${finding.title}`} value={finding.status} onChange={(event) => void changeFindingStatus(finding.id, event.target.value as PentestFinding["status"])}>
+                          <option value="open">Open</option>
+                          <option value="confirmed">Confirmed</option>
+                          <option value="remediation">Remediation</option>
+                          <option value="resolved">Resolved</option>
+                          <option value="false_positive">False positive</option>
+                        </select>
+                      </div>
+                    </div>
+                  ))}
+                  {findings.length === 0 && <div className="panel-empty">No findings are linked to this note. Create a finding to begin documenting an issue.</div>}
+
+                  <div className="evidence-section-heading evidence-files-heading">
+                    <span>EVIDENCE · {evidenceRecords.length}</span>
+                    <button type="button" className="evidence-upload-button" onClick={() => evidenceFileInputRef.current?.click()} disabled={evidenceBusy}><Icon name="plus" size={12} /> Attach file</button>
+                  </div>
+                  <input
+                    ref={evidenceFileInputRef}
+                    className="evidence-file-input"
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.log,.md,.csv,.json,.xml,.har,.pcap,.pcapng,.zip"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file) void attachEvidenceFile(file);
+                    }}
+                  />
+                  {evidenceRecords.map((record) => (
+                    <article className="evidence-record-card" key={record.id}>
+                      <div className="evidence-record-top">
+                        <div><strong>{record.title}</strong><small>{record.evidenceType.replace(/-/g, " ")} · {new Date(record.createdAt).toLocaleDateString()}</small></div>
+                        <button type="button" className="evidence-icon-action danger" title="Delete evidence entry" onClick={() => void removeEvidenceRecord(record.id)} disabled={evidenceBusy}><Icon name="trash" size={12} /></button>
+                      </div>
+                      {record.description && <p>{record.description}</p>}
+                      {record.findingId && <small className="evidence-linked-finding">Linked to {findings.find((finding) => finding.id === record.findingId)?.title ?? "finding"}</small>}
+                      <div className="evidence-attachment-list">
+                        {record.attachments.map((attachment) => (
+                          <div className="evidence-attachment" key={attachment.id}>
+                            <Icon name="file" size={13} />
+                            <div className="evidence-attachment-copy"><strong>{attachment.filename}</strong><small>{(attachment.sizeBytes / 1024).toFixed(1)} KB · SHA-256 {attachment.sha256.slice(0, 12)}…</small></div>
+                            <button type="button" title="Download file" onClick={() => window.open(evidenceDownloadUrl(attachment.id), "_blank", "noopener,noreferrer")}><Icon name="download" size={12} /></button>
+                            <button type="button" title="Delete file" onClick={() => void removeEvidenceAttachment(attachment.id)} disabled={evidenceBusy}><Icon name="trash" size={12} /></button>
+                          </div>
+                        ))}
+                        {record.attachments.length === 0 && <small className="evidence-no-files">No files attached.</small>}
+                      </div>
+                    </article>
+                  ))}
+                  {evidenceRecords.length === 0 && <div className="panel-empty">Attach screenshots, request/response captures, logs or reports to this note. Select a finding above to link the new evidence to it.</div>}
+                  <div className="evidence-policy-note"><Icon name="shield" size={13} /> Private R2 storage · 25 MiB per file · SHA-256 integrity digest</div>
+                </>
+              )}
             </div>
           )}
         </aside>
