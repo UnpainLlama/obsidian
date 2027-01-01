@@ -108,12 +108,14 @@ export async function rebuildVaultIndexes(database: D1Database): Promise<void> {
     database.prepare("DELETE FROM note_tags"),
     database.prepare("DELETE FROM note_links"),
   ];
+  let totalBindings = 0;
 
   for (const note of notes) {
     statements.push(
       database.prepare("INSERT INTO note_search (note_id, title, folder_path, content) VALUES (?, ?, ?, ?)")
         .bind(note.id, note.title, note.folder_path, note.content),
     );
+    totalBindings += 4;
 
     for (const [tag, displayName] of extractTags(note.content)) {
       statements.push(
@@ -122,6 +124,7 @@ export async function rebuildVaultIndexes(database: D1Database): Promise<void> {
         database.prepare("INSERT OR IGNORE INTO note_tags (note_id, tag) VALUES (?, ?)")
           .bind(note.id, tag),
       );
+      totalBindings += 5;
     }
 
     for (const link of extractLinks(note.content)) {
@@ -133,14 +136,17 @@ export async function rebuildVaultIndexes(database: D1Database): Promise<void> {
           "INSERT INTO note_links (source_note_id, target_note_id, target_key, link_text, occurrences, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         ).bind(note.id, target?.id ?? null, link.key, link.target, link.occurrences, now),
       );
+      totalBindings += 6;
     }
   }
 
-  statements.push(
-    database.prepare("DELETE FROM tags WHERE tag NOT IN (SELECT DISTINCT tag FROM note_tags)"),
-  );
+  statements.push(database.prepare("DELETE FROM tags WHERE tag NOT IN (SELECT DISTINCT tag FROM note_tags)"));
 
-  for (let index = 0; index < statements.length; index += 75) {
-    await database.batch(statements.slice(index, index + 75));
+  // A reindex must be all-or-nothing. D1 documents an approximately 5,000
+  // binding budget and an example 2,000-statement batch. Reject oversized
+  // rebuilds before deleting the currently usable indexes.
+  if (totalBindings > 4500 || statements.length > 2000) {
+    throw new Error("INDEX_REBUILD_TOO_LARGE: the current index exceeds one safe atomic D1 batch; existing indexes were left unchanged.");
   }
+  await database.batch(statements);
 }
