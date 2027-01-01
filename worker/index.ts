@@ -3,6 +3,7 @@ import notes from "./notes";
 import folders from "./folders";
 import vault from "./vault";
 import evidence from "./evidence";
+import pentest from "./pentest";
 import type { WorkerEnvironment } from "./types";
 
 const app = new Hono<{ Bindings: WorkerEnvironment }>();
@@ -22,6 +23,7 @@ app.route("/api/notes", notes);
 app.route("/api/vault/folders", folders);
 app.route("/api/vault", vault);
 app.route("/api/evidence", evidence);
+app.route("/api/pentest", pentest);
 
 app.notFound((context) => {
   if (context.req.path.startsWith("/api/")) {

@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
+import { PentestWorkspace } from "./PentestWorkspace";
 import { createEngagement, createEvidenceRecord, createFinding, createFolder as createRemoteFolder, createNote as createRemoteNote, deleteEvidenceAttachment, deleteEvidenceRecord, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, evidenceDownloadUrl, getNoteLinks, getVaultGraph, listEvidenceRecords, listFindings, listFolders, listNotes, listTags, listEngagements, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateFinding, updateNote as updateRemoteNote, uploadEvidenceAttachment, type EvidenceRecord, type NoteLinks, type PentestEngagement, type PentestFinding, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
-type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags";
+type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags" | "pentest";
 type RightTab = "outline" | "backlinks" | "properties" | "evidence";
 type ThemeMode = "dark" | "light";
 type StorageMode = "connecting" | "d1" | "local" | "unavailable";
@@ -838,6 +839,7 @@ export default function App() {
             <ToolbarButton label="File explorer" icon="files" active={sidebarTab === "files"} onClick={() => { setSidebarTab("files"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Search" icon="search" active={sidebarTab === "search"} onClick={() => { setSidebarTab("search"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Graph view" icon="graph" active={sidebarTab === "graph"} onClick={() => { setSidebarTab("graph"); setLeftOpen(true); setMobilePanel(true); }} />
+            <ToolbarButton label="Pentest workspace" icon="target" active={sidebarTab === "pentest"} onClick={() => { setSidebarTab("pentest"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Bookmarks" icon="bookmark" active={sidebarTab === "bookmarks"} onClick={() => { setSidebarTab("bookmarks"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Tags" icon="tag" active={sidebarTab === "tags"} onClick={() => { setSidebarTab("tags"); setLeftOpen(true); setMobilePanel(true); }} />
           </div>
@@ -848,7 +850,7 @@ export default function App() {
 
         <aside className="left-sidebar" aria-label="Navigation panel">
           <div className="sidebar-topline">
-            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : "BOOKMARKS"}</span>
+            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : sidebarTab === "pentest" ? "PENTEST WORKSPACE" : "BOOKMARKS"}</span>
             <div>
               {sidebarTab === "files" && <><ToolbarButton label="New folder" icon="folder" onClick={() => createFolder()} /><ToolbarButton label="New note" icon="filePlus" onClick={() => createNote()} /></>}
               <ToolbarButton label="Collapse sidebar" icon="panelLeftClose" onClick={() => { setLeftOpen(false); setMobilePanel(false); }} />
@@ -920,6 +922,7 @@ export default function App() {
         </aside>
 
         <main className="workspace-main">
+          {sidebarTab === "pentest" ? <PentestWorkspace /> : <>
           <div className="tab-strip">
             <div className="tabs-scroll">
               {tabNotes.map((note) => (
@@ -1007,6 +1010,7 @@ export default function App() {
               <button type="button" onClick={() => createNote()}>Create a note</button>
             </div>
           )}
+          </>}
         </main>
 
         <aside className="right-sidebar" aria-label="Note information">
