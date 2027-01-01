@@ -68,12 +68,18 @@ async function getNote(database: NonNullable<WorkerEnvironment["DB"]>, id: strin
 notes.get("/", async (context) => {
   const database = context.env.DB;
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
-
-  const result = await database
-    .prepare("SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NULL ORDER BY folder_path COLLATE NOCASE, title COLLATE NOCASE")
-    .all<NoteRow>();
-
-  return context.json({ notes: (result.results ?? []).map(toNoteRecord) });
+  const cursor = context.req.query("cursor") ?? "";
+  if (cursor && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(cursor)) return context.json({ error: "INVALID_CURSOR" }, 400);
+  const result = await database.prepare(
+    "SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NULL AND (? = '' OR id > ?) ORDER BY id LIMIT 21",
+  ).bind(cursor, cursor).all<NoteRow>();
+  const rows = result.results ?? [];
+  const hasMore = rows.length > 20;
+  const page = rows.slice(0, 20);
+  return context.json({
+    notes: page.map(toNoteRecord),
+    nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+  });
 });
 
 notes.post("/", async (context) => {
@@ -114,10 +120,18 @@ notes.post("/", async (context) => {
 notes.get("/trash", async (context) => {
   const database = context.env.DB;
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const cursor = context.req.query("cursor") ?? "";
+  if (cursor && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(cursor)) return context.json({ error: "INVALID_CURSOR" }, 400);
   const result = await database.prepare(
-    "SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 500",
-  ).all<NoteRow>();
-  return context.json({ notes: (result.results ?? []).map(toNoteRecord) });
+    "SELECT id, title, folder_path, content, revision, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NOT NULL AND (? = '' OR id < ?) ORDER BY id DESC LIMIT 21",
+  ).bind(cursor, cursor).all<NoteRow>();
+  const rows = result.results ?? [];
+  const hasMore = rows.length > 20;
+  const page = rows.slice(0, 20);
+  return context.json({
+    notes: page.map(toNoteRecord),
+    nextCursor: hasMore ? page[page.length - 1]?.id ?? null : null,
+  });
 });
 
 notes.post("/:id/restore", async (context) => {
