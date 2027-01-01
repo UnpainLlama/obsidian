@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { requireOwnerAccess } from "./access";
-import type { R2Bucket, WorkerEnvironment } from "./types";
+import type { WorkerEnvironment } from "./types";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
 const MIME_BY_EXTENSION: Record<string, string> = {
@@ -65,6 +65,7 @@ type EvidenceRow = {
   content_type: string | null;
   size_bytes: number | null;
   sha256: string | null;
+  attachment_created_at: string | null;
 };
 
 type AttachmentRow = {
@@ -327,7 +328,7 @@ evidence.get("/records", async (context) => {
   const findingId = context.req.query("findingId");
   if ((noteId && !validId(noteId)) || (findingId && !validId(findingId))) return invalid("Invalid evidence filter.");
   if (!noteId && !findingId) return invalid("Provide noteId or findingId to list evidence.");
-  let sql = "SELECT e.id, e.finding_id, e.note_id, e.title, e.description, e.evidence_type, e.captured_at, e.created_at, e.updated_at, a.id AS attachment_id, a.original_filename, a.content_type, a.size_bytes, a.sha256 FROM evidence_records e LEFT JOIN attachments a ON a.evidence_id = e.id AND a.deleted_at IS NULL WHERE e.deleted_at IS NULL";
+  let sql = "SELECT e.id, e.finding_id, e.note_id, e.title, e.description, e.evidence_type, e.captured_at, e.created_at, e.updated_at, a.id AS attachment_id, a.original_filename, a.content_type, a.size_bytes, a.sha256, a.created_at AS attachment_created_at FROM evidence_records e LEFT JOIN attachments a ON a.evidence_id = e.id AND a.deleted_at IS NULL WHERE e.deleted_at IS NULL";
   const binds: string[] = [];
   if (noteId) { sql += " AND (e.note_id = ? OR e.finding_id IN (SELECT id FROM findings WHERE note_id = ? AND deleted_at IS NULL))"; binds.push(noteId, noteId); }
   if (findingId) { sql += " AND e.finding_id = ?"; binds.push(findingId); }
@@ -355,7 +356,7 @@ evidence.get("/records", async (context) => {
         content_type: row.content_type,
         size_bytes: row.size_bytes,
         sha256: row.sha256,
-        created_at: row.created_at,
+        created_at: row.attachment_created_at ?? row.created_at,
       }));
     }
   }
