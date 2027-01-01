@@ -837,7 +837,7 @@ export default function App() {
     setRecoveryBusy(true);
     try {
       const local = recoveryLocal;
-      const remote = recoveryRemote.length > 0 ? recoveryRemote : await listNotes();
+      const remote = await listNotes();
       const remoteById = new Map(remote.map((note) => [note.id, note]));
 
       if (choice !== "remote") {
@@ -1348,7 +1348,7 @@ export default function App() {
       {recoveryOpen && (
         <div className="modal-backdrop recovery-backdrop" role="presentation">
           <section className="recovery-dialog" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
-            <div className="recovery-eyebrow"><Icon name="shieldAlert" size={14} /> SYNC SAFETY</div>
+            <div className="recovery-eyebrow"><Icon name="shield" size={14} /> SYNC SAFETY</div>
             <h2 id="recovery-title">Resolve local and server versions</h2>
             <p>The browser cache and D1 contain different note versions. Automatic synchronization is paused so neither copy is overwritten.</p>
             <div className="recovery-counts">
