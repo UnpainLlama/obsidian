@@ -33,6 +33,7 @@ export function MarkdownView({
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let index = 0;
+  let headingIndex = 0;
 
   while (index < lines.length) {
     const line = lines[index];
