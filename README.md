@@ -8,9 +8,9 @@ This is a **single-user application** for one owner. Do not add multi-user produ
 - No public registration or invitations
 - No organizations, teams, memberships, tenants, or role management
 - No user switcher or account administration screens
-- No collaboration features unless they are explicitly requested later
+- No collaboration or multi-user settings
 
-Authentication will protect the one owner's private workspace. The eventual design should use one configured identity or an access gate, not a multi-account system.
+Authentication will protect the one owner's private workspace. The design should use one configured identity or an access gate, not a multi-account system.
 
 ## Deployment target
 
@@ -27,10 +27,12 @@ The application is built and validated here, then its replacement implementation
 
 - React + Vite + TypeScript
 - Cloudflare Vite plugin and Wrangler configuration
-- Hono API health endpoint
-- Obsidian-inspired workspace shell and initial design tokens
-- Responsive layout and basic workspace navigation
-- Single-user product boundary documented in architecture decisions
+- Hono API health endpoint at `/api/health`
+- Initial design tokens and responsive development placeholder
+- Single-owner product boundary and engineering rules
+- Architecture decisions and phased roadmap
+
+The full Obsidian-inspired workspace shell, editor, persistence, authentication, search, graph, Canvas, Bases, attachments, synchronization, and pentesting modules are planned work, not yet implemented.
 
 ## Local development
 
@@ -45,12 +47,11 @@ npm run dev
 
 ```sh
 npm run typecheck
-npm run test
 npm run build
 npm run preview
 ```
 
-Deploy only after Cloudflare resources and secrets have been configured:
+Deploy only after Cloudflare resources and the single-owner access gate have been configured:
 
 ```sh
 npm run deploy
@@ -59,17 +60,16 @@ npm run deploy
 ## Repository structure
 
 ```text
-src/                 React application
-  app/               App entry and composition
-  features/          User-facing feature modules
+src/
+  app/               React application composition
+  features/          User-facing feature modules (to be added)
   styles/            Design tokens and global styles
+  main.tsx           React entry point
 worker/              Hono API and Worker entrypoint
-docs/                Architecture decisions and project documentation
+docs/
+  architecture/      Architecture decisions
+  product/           Product requirements and roadmap
 ```
-
-## Current implementation status
-
-This commit establishes the application shell and runtime foundation. Persistence, authentication, Markdown editing, graph, Canvas, Bases, attachments, synchronization, and pentest engagement modules are planned phases, not claimed as implemented features.
 
 ## Security baseline
 
