@@ -24,8 +24,33 @@ export interface D1Database {
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
 }
 
+export interface R2ObjectBody {
+  key: string;
+  size: number;
+  httpEtag: string;
+  body: ReadableStream<Uint8Array>;
+  writeHttpMetadata(headers: Headers): void;
+}
+
+export interface R2Bucket {
+  put(
+    key: string,
+    value: ArrayBuffer,
+    options?: {
+      httpMetadata?: {
+        contentType?: string;
+        contentDisposition?: string;
+        cacheControl?: string;
+      };
+    },
+  ): Promise<{ key: string; size: number } | null>;
+  get(key: string): Promise<R2ObjectBody | null>;
+  delete(keys: string | string[]): Promise<void>;
+}
+
 export type WorkerEnvironment = {
   DB?: D1Database;
+  EVIDENCE_BUCKET?: R2Bucket;
   ALLOW_LOCAL_DEV?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;

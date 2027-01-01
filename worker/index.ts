@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import notes from "./notes";
 import folders from "./folders";
 import vault from "./vault";
+import evidence from "./evidence";
 import type { WorkerEnvironment } from "./types";
 
 const app = new Hono<{ Bindings: WorkerEnvironment }>();
@@ -13,12 +14,14 @@ app.get("/api/health", (context) =>
     productMode: "single-owner",
     runtime: "cloudflare-workers",
     persistence: context.env.DB ? "d1-configured" : "d1-unconfigured",
+    evidenceStorage: context.env.EVIDENCE_BUCKET ? "r2-configured" : "r2-unconfigured",
   }),
 );
 
 app.route("/api/notes", notes);
 app.route("/api/vault/folders", folders);
 app.route("/api/vault", vault);
+app.route("/api/evidence", evidence);
 
 app.notFound((context) => {
   if (context.req.path.startsWith("/api/")) {
