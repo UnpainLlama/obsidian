@@ -184,13 +184,14 @@ async function run() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       ...initial,
+      folderPath: "Research/Wireless",
       content: "# Second revision\n\nUpdated by the CI smoke test.\n",
       expectedRevision: 2,
     }),
   });
   await expectStatus(updatedResponse, 200, "Update note");
   const updated = (await updatedResponse.json()).note;
-  if (updated.revision !== 3) throw new Error("Updated note revision did not increment to 2.");
+  if (updated.revision !== 3) throw new Error("Updated note revision did not increment to 3.");
   console.log("D1 update and revision increment passed.");
 
   const staleResponse = await fetchWithTimeout(`${origin}/api/notes/${id}`, {
