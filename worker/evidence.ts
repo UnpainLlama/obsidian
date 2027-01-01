@@ -309,14 +309,28 @@ evidence.patch("/findings/:id", async (context) => {
   const record = payload as Record<string, unknown> | null;
   const status = record?.status;
   const severity = record?.severity;
+  const target = record?.target === undefined ? undefined : textField(record.target, 1000);
+  const summary = record?.summary === undefined ? undefined : textField(record.summary, 8000);
+  const impact = record?.impact === undefined ? undefined : textField(record.impact, 8000);
+  const remediation = record?.remediation === undefined ? undefined : textField(record.remediation, 8000);
   if ((status !== undefined && !["open", "confirmed", "remediation", "resolved", "false_positive"].includes(String(status))) ||
       (severity !== undefined && !["info", "low", "medium", "high", "critical"].includes(String(severity))) ||
-      (status === undefined && severity === undefined)) {
-    return invalid("Provide a valid finding status or severity.");
+      target === null || summary === null || impact === null || remediation === null ||
+      (status === undefined && severity === undefined && target === undefined && summary === undefined && impact === undefined && remediation === undefined)) {
+    return invalid("Provide valid finding status, severity or text fields.");
   }
   const result = await database.prepare(
-    "UPDATE findings SET status = COALESCE(?, status), severity = COALESCE(?, severity), updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-  ).bind(status === undefined ? null : String(status), severity === undefined ? null : String(severity), new Date().toISOString(), id).run();
+    "UPDATE findings SET status = COALESCE(?, status), severity = COALESCE(?, severity), target = COALESCE(?, target), summary = COALESCE(?, summary), impact = COALESCE(?, impact), remediation = COALESCE(?, remediation), updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+  ).bind(
+    status === undefined ? null : String(status),
+    severity === undefined ? null : String(severity),
+    target === undefined ? null : target,
+    summary === undefined ? null : summary,
+    impact === undefined ? null : impact,
+    remediation === undefined ? null : remediation,
+    new Date().toISOString(),
+    id,
+  ).run();
   if (result.meta.changes !== 1) return context.json({ error: "FINDING_NOT_FOUND" }, 404);
   return context.json({ ok: true, id });
 });
