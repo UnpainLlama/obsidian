@@ -85,9 +85,15 @@ test("conflicting browser and D1 copies require an explicit recovery choice", as
   await recovery.getByRole("button", { name: "Keep both copies" }).click();
   await expect(recovery).toBeHidden();
   await expect.poll(async () => {
-    const response = await request.get("/api/notes");
-    if (!response.ok()) return false;
-    const result = await response.json() as { notes?: { title: string }[] };
-    return Boolean(result.notes?.some((item) => item.title === "Recovered — Conflict recovery.md"));
+    let cursor: string | null = null;
+    do {
+      const path = cursor === null ? "/api/notes" : `/api/notes?cursor=${encodeURIComponent(cursor)}`;
+      const response = await request.get(path);
+      if (!response.ok()) return false;
+      const result = await response.json() as { notes?: { title: string }[]; nextCursor?: string | null };
+      if (result.notes?.some((item) => item.title === "Recovered — Conflict recovery.md")) return true;
+      cursor = result.nextCursor ?? null;
+    } while (cursor !== null);
+    return false;
   }).toBeTruthy();
 });
