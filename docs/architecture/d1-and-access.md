@@ -70,3 +70,12 @@ The UI starts with a local cache so the editor can render immediately. After the
 - Failed syncs and revision conflicts are surfaced in the status bar.
 
 The browser cache is not a security boundary and is not end-to-end encrypted. Sensitive evidence and secrets need a separate encryption and retention design before they are stored.
+
+## Automated smoke test
+
+The CI workflow applies the local D1 migration, builds the app, then starts a local Wrangler Worker and exercises the note API. The smoke test verifies create/read/update, a stale revision conflict, revision snapshot creation, and soft deletion:
+
+```sh
+cp .dev.vars.example .dev.vars
+npm run test:smoke
+```

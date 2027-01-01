@@ -22,3 +22,7 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Configure local Access bypass
+        run: cp .dev.vars.example .dev.vars
+      - name: Exercise D1 API
+        run: npm run test:smoke

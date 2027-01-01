@@ -16,7 +16,8 @@
     "db:migrate:local": "wrangler d1 migrations apply obsidian-vault --local",
     "db:migrate:remote": "wrangler d1 migrations apply obsidian-vault --remote",
     "preview": "npm run build && vite preview",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test:smoke": "node scripts/smoke-d1.mjs"
   },
   "dependencies": {
     "@codemirror/lang-markdown": "6.5.3",
