@@ -1,18 +1,18 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "./icons";
 import { MarkdownView } from "./MarkdownView";
-import { createNote as createRemoteNote, deleteNote as deleteRemoteNote, listNotes, NotesApiError, updateNote as updateRemoteNote } from "./notes-api";
+import { createFolder as createRemoteFolder, createNote as createRemoteNote, deleteFolder as deleteRemoteFolder, deleteNote as deleteRemoteNote, getNoteLinks, getVaultGraph, listFolders, listNotes, listTags, NotesApiError, renameFolder as renameRemoteFolder, reindexVault, searchVault, updateNote as updateRemoteNote, type NoteLinks, type SearchResult, type VaultGraph, type VaultTag } from "./notes-api";
 import { initialBookmarks, starterNotes, type NoteDocument } from "./starter-notes";
 import "./App.css";
 
-type SidebarTab = "files" | "search" | "bookmarks" | "graph";
+type SidebarTab = "files" | "search" | "bookmarks" | "graph" | "tags";
 type RightTab = "outline" | "backlinks" | "properties";
 type ThemeMode = "dark" | "light";
 type StorageMode = "connecting" | "d1" | "local" | "unavailable";
 type SaveStatus = "connecting" | "saved" | "saving" | "local" | "conflict" | "error" | "unavailable";
 type SyncSnapshot = { revision: number; signature: string };
 type FolderNode = { name: string; path: string; notes: NoteDocument[]; children: FolderNode[] };
-type ContextMenuState = { x: number; y: number; noteId?: string } | null;
+type ContextMenuState = { x: number; y: number; noteId?: string; folderPath?: string } | null;
 
 const MarkdownEditor = lazy(() => import("./MarkdownEditor").then((module) => ({ default: module.MarkdownEditor })));
 
@@ -35,10 +35,10 @@ function readLocal<T>(key: string, fallback: T): T {
   }
 }
 
-function buildFolderTree(notes: NoteDocument[]): FolderNode[] {
+function buildFolderTree(notes: NoteDocument[], folderPaths: string[] = []): FolderNode[] {
   const root: FolderNode = { name: "", path: "", notes: [], children: [] };
-  for (const note of notes) {
-    const parts = note.folderPath.split("/").map((part) => part.trim()).filter(Boolean);
+  const ensurePath = (folderPath: string) => {
+    const parts = folderPath.split("/").map((part) => part.trim()).filter(Boolean);
     let cursor = root;
     let currentPath = "";
     for (const part of parts) {
@@ -50,8 +50,10 @@ function buildFolderTree(notes: NoteDocument[]): FolderNode[] {
       }
       cursor = child;
     }
-    cursor.notes.push(note);
-  }
+    return cursor;
+  };
+  for (const path of folderPaths) ensurePath(path);
+  for (const note of notes) ensurePath(note.folderPath).notes.push(note);
   const sort = (folders: FolderNode[]) => {
     folders.sort((a, b) => a.name.localeCompare(b.name));
     folders.forEach((folder) => {
@@ -61,6 +63,11 @@ function buildFolderTree(notes: NoteDocument[]): FolderNode[] {
   };
   sort(root.children);
   return root.children;
+}
+
+function extractMarkdownTags(content: string): string[] {
+  const plain = content.replace(/\x60\x60\x60[\\s\\S]*?\x60\x60\x60/g, " ").replace(/\x60[^\x60]*\x60/g, " ");
+  return [...new Set([...plain.matchAll(/(?:^|[\\s(])#([\\p{L}][\\p{L}\\p{N}_/-]{0,63})/gu)].map((match) => match[1].replace(/\\/+$/g, "").toLowerCase()).filter(Boolean))];
 }
 
 function noteSignature(note: Pick<NoteDocument, "title" | "folderPath" | "content">): string {
@@ -104,6 +111,12 @@ export default function App() {
   const [storageMode, setStorageMode] = useState<StorageMode>("connecting");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("connecting");
   const [saveTrigger, setSaveTrigger] = useState(0);
+  const [folderPaths, setFolderPaths] = useState<string[]>([]);
+  const [tags, setTags] = useState<VaultTag[]>([]);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [noteLinks, setNoteLinks] = useState<NoteLinks>({ outgoing: [], backlinks: [] });
+  const [vaultGraph, setVaultGraph] = useState<VaultGraph>({ nodes: [], edges: [] });
   const syncedNotesRef = useRef<Map<string, SyncSnapshot>>(new Map());
   const savingNotesRef = useRef<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState("welcome");
@@ -131,14 +144,45 @@ export default function App() {
 
   const selectedNote = notes.find((note) => note.id === selectedId) ?? notes[0] ?? null;
   const secondaryNote = notes.find((note) => note.id === secondaryId) ?? null;
-  const folders = useMemo(() => buildFolderTree(notes), [notes]);
+  const folders = useMemo(() => buildFolderTree(notes, folderPaths), [notes, folderPaths]);
   const visibleNotes = useMemo(() => {
+    if (storageMode === "d1" && (query.trim() || activeTag)) {
+      const ids = new Set(searchResults.map((result) => result.id));
+      return notes.filter((note) => ids.has(note.id));
+    }
     const text = query.trim().toLowerCase();
-    if (!text) return notes;
-    return notes.filter((note) => note.title.toLowerCase().includes(text) || note.content.toLowerCase().includes(text) || note.folderPath.toLowerCase().includes(text));
-  }, [notes, query]);
+    return notes.filter((note) =>
+      (!text || note.title.toLowerCase().includes(text) || note.content.toLowerCase().includes(text) || note.folderPath.toLowerCase().includes(text)) &&
+      (!activeTag || extractMarkdownTags(note.content).includes(activeTag)),
+    );
+  }, [notes, query, activeTag, searchResults, storageMode]);
   const tabNotes = openTabs.map((id) => notes.find((note) => note.id === id)).filter((note): note is NoteDocument => Boolean(note));
   const headings = selectedNote ? getHeadings(selectedNote.content) : [];
+  const selectedNoteTags = selectedNote ? extractMarkdownTags(selectedNote.content) : [];
+  const graphLayout = useMemo(() => {
+    const visible = vaultGraph.nodes.slice(0, 10);
+    if (visible.length === 0) return { nodes: [], edges: [] };
+    const centerIndex = Math.max(0, visible.findIndex((node) => node.id === selectedId));
+    const cx = 110;
+    const cy = 94;
+    const radius = visible.length === 1 ? 0 : 70;
+    const nodes = visible.map((node, index) => {
+      const ringIndex = index < centerIndex ? index : index - 1;
+      const angle = visible.length <= 1 ? 0 : (ringIndex / Math.max(1, visible.length - 1)) * Math.PI * 2 - Math.PI / 2;
+      return {
+        ...node,
+        x: index === centerIndex ? cx : cx + Math.cos(angle) * radius,
+        y: index === centerIndex ? cy : cy + Math.sin(angle) * radius,
+      };
+    });
+    const positions = new Map(nodes.map((node) => [node.id, node]));
+    const edges = vaultGraph.edges.filter((edge) => positions.has(edge.source) && positions.has(edge.target)).map((edge) => ({
+      ...edge,
+      sourceNode: positions.get(edge.source)!,
+      targetNode: positions.get(edge.target)!,
+    }));
+    return { nodes, edges };
+  }, [vaultGraph, selectedId]);
 
   useEffect(() => {
     try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch { setNotice("Browser cache is full; note changes may not survive a reload."); }
@@ -151,6 +195,7 @@ export default function App() {
       try {
         const cached = readLocal<NoteDocument[]>(NOTES_KEY, starterNotes);
         let remote = await listNotes();
+        await reindexVault();
 
         if (remote.length === 0) {
           const seed = cached.length > 0 ? cached : starterNotes;
@@ -182,6 +227,7 @@ export default function App() {
 
         if (!active) return;
 
+        const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
         syncedNotesRef.current = new Map(
           remote.map((note) => [note.id, {
             revision: note.revision,
@@ -189,6 +235,9 @@ export default function App() {
           }]),
         );
 
+        setFolderPaths(remoteFolders.map((folder) => folder.path));
+        setTags(remoteTags);
+        setVaultGraph(remoteGraph);
         setNotes(remote);
         setSelectedId((current) => remote.some((note) => note.id === current) ? current : (remote[0]?.id ?? ""));
         setOpenTabs((current) => {
@@ -255,6 +304,10 @@ export default function App() {
           setNotes((current) => current.map((item) => item.id === saved.id
             ? { ...item, revision: saved.revision, createdAt: saved.createdAt, updatedAt: saved.updatedAt }
             : item));
+          const [remoteFolders, remoteTags, remoteGraph] = await Promise.all([listFolders(), listTags(), getVaultGraph()]);
+          setFolderPaths(remoteFolders.map((folder) => folder.path));
+          setTags(remoteTags);
+          setVaultGraph(remoteGraph);
         } catch (error) {
           hadError = true;
           if (error instanceof NotesApiError && error.code === "REVISION_CONFLICT") {
@@ -275,6 +328,28 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
   }, [notes, storageMode, saveTrigger]);
+
+  useEffect(() => {
+    if (storageMode !== "d1") return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const results = await searchVault(query, activeTag ?? undefined);
+        setSearchResults(results);
+      } catch (error) {
+        console.warn("Vault search failed", error);
+      }
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [query, activeTag, storageMode]);
+
+  useEffect(() => {
+    if (storageMode !== "d1" || !selectedId) return;
+    let active = true;
+    void getNoteLinks(selectedId).then((result) => {
+      if (active) setNoteLinks(result);
+    }).catch((error) => console.warn("Note relationship lookup failed", error));
+    return () => { active = false; };
+  }, [selectedId, storageMode, notes]);
 
   useEffect(() => {
     try { localStorage.setItem("pentest-workspace.bookmarks.v1", JSON.stringify(bookmarks)); } catch { /* Browser storage is optional in this prototype. */ }
@@ -342,7 +417,7 @@ export default function App() {
     setMobilePanel(false);
   }
 
-  function createNote() {
+  function createNote(folderPath = "00 - Inbox") {
     const titleInput = window.prompt("New note name", "Untitled");
     if (!titleInput?.trim()) return;
     const baseTitle = titleInput.trim().replace(/\.md$/i, "");
@@ -350,7 +425,7 @@ export default function App() {
     const created: NoteDocument = {
       id,
       title: `${baseTitle}.md`,
-      folderPath: "00 - Inbox",
+      folderPath,
       content: `# ${baseTitle}\n\nStart writing your note here.\n`,
       updatedAt: new Date().toISOString(),
     };
@@ -360,7 +435,9 @@ export default function App() {
     setEditing(true);
     setSidebarTab("files");
     setLeftOpen(true);
-    setExpandedFolders((current) => new Set([...current, "00 - Inbox"]));
+    const ancestors = folderPath.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+    setExpandedFolders((current) => new Set([...current, ...ancestors]));
+    setFolderPaths((current) => [...new Set([...current, ...ancestors])]);
     setNotice("New note created");
   }
 
@@ -376,6 +453,65 @@ export default function App() {
       const nextId = remaining[remaining.length - 1] ?? notes.find((note) => note.id !== id)?.id;
       if (nextId) setSelectedId(nextId);
     }
+  }
+
+  async function createFolder(parentPath = "") {
+    const nameInput = window.prompt("New folder name", "");
+    if (!nameInput?.trim()) return;
+    const segments = nameInput.trim().replace(/\\/g, "/").split("/").map((part) => part.trim()).filter(Boolean);
+    if (segments.length === 0 || segments.some((part) => part === "." || part === "..")) return;
+    const path = [parentPath, ...segments].filter(Boolean).join("/");
+    try {
+      if (storageMode === "d1") await createRemoteFolder(path);
+      const paths = path.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"));
+      setFolderPaths((current) => [...new Set([...current, ...paths])]);
+      setExpandedFolders((current) => new Set([...current, ...paths.slice(0, -1)]));
+      setNotice("Folder created");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not create folder.");
+    }
+  }
+
+  async function renameFolder(path: string) {
+    const currentName = path.split("/").pop() ?? path;
+    const nameInput = window.prompt("Rename folder", currentName);
+    if (!nameInput?.trim()) return;
+    const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    const nextName = nameInput.trim();
+    const nextPath = parent ? `${parent}/${nextName}` : nextName;
+    try {
+      if (storageMode === "d1") {
+        await renameRemoteFolder(path, nextPath);
+        const remote = await listNotes();
+        syncedNotesRef.current = new Map(remote.map((note) => [note.id, { revision: note.revision, signature: noteSignature(note) }]));
+        setNotes(remote);
+      } else {
+        setNotes((current) => current.map((note) => note.folderPath === path || note.folderPath.startsWith(`${path}/`)
+          ? { ...note, folderPath: nextPath + note.folderPath.slice(path.length), updatedAt: new Date().toISOString() }
+          : note));
+      }
+      setFolderPaths((current) => current.map((folder) => folder === path || folder.startsWith(`${path}/`)
+        ? nextPath + folder.slice(path.length) : folder));
+      setExpandedFolders((current) => new Set([...current].map((folder) => folder === path || folder.startsWith(`${path}/`)
+        ? nextPath + folder.slice(path.length) : folder)));
+      setNotice("Folder renamed");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Could not rename folder.");
+    }
+    setContextMenu(null);
+  }
+
+  async function removeFolder(path: string) {
+    if (!window.confirm(`Delete the empty folder "${path}"?`)) return;
+    try {
+      if (storageMode === "d1") await deleteRemoteFolder(path);
+      setFolderPaths((current) => current.filter((folder) => folder !== path && !folder.startsWith(`${path}/`)));
+      setExpandedFolders((current) => new Set([...current].filter((folder) => folder !== path && !folder.startsWith(`${path}/`))));
+      setNotice("Folder deleted");
+    } catch (error) {
+      setNotice(error instanceof NotesApiError ? error.message : "Folder could not be deleted. It may not be empty.");
+    }
+    setContextMenu(null);
   }
 
   function toggleFolder(path: string) {
@@ -483,7 +619,7 @@ export default function App() {
     if (query && groupVisible.length === 0 && childrenVisible.length === 0) return null;
     return (
       <div className="tree-folder" key={folder.path}>
-        <button className="tree-folder-button" style={{ paddingLeft: 10 + depth * 13 }} type="button" onClick={() => toggleFolder(folder.path)}>
+        <button className="tree-folder-button" style={{ paddingLeft: 10 + depth * 13 }} type="button" onClick={() => toggleFolder(folder.path)} onContextMenu={(event) => { event.preventDefault(); setContextMenu({ x: Math.min(event.clientX, window.innerWidth - 220), y: Math.min(event.clientY, window.innerHeight - 250), folderPath: folder.path }); }}>
           <Icon name={expanded ? "chevronDown" : "chevronRight"} size={13} />
           <Icon name={expanded ? "folderOpen" : "folder"} size={15} />
           <span>{folder.name}</span>
@@ -539,6 +675,7 @@ export default function App() {
             <ToolbarButton label="Search" icon="search" active={sidebarTab === "search"} onClick={() => { setSidebarTab("search"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Graph view" icon="graph" active={sidebarTab === "graph"} onClick={() => { setSidebarTab("graph"); setLeftOpen(true); setMobilePanel(true); }} />
             <ToolbarButton label="Bookmarks" icon="bookmark" active={sidebarTab === "bookmarks"} onClick={() => { setSidebarTab("bookmarks"); setLeftOpen(true); setMobilePanel(true); }} />
+            <ToolbarButton label="Tags" icon="tag" active={sidebarTab === "tags"} onClick={() => { setSidebarTab("tags"); setLeftOpen(true); setMobilePanel(true); }} />
           </div>
           <div className="ribbon-bottom">
             <ToolbarButton label="Settings" icon="settings" onClick={openSettings} />
@@ -547,9 +684,9 @@ export default function App() {
 
         <aside className="left-sidebar" aria-label="Navigation panel">
           <div className="sidebar-topline">
-            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : "BOOKMARKS"}</span>
+            <span>{sidebarTab === "files" ? "FILE EXPLORER" : sidebarTab === "search" ? "SEARCH" : sidebarTab === "graph" ? "GRAPH VIEW" : sidebarTab === "tags" ? "TAGS" : "BOOKMARKS"}</span>
             <div>
-              {sidebarTab === "files" && <ToolbarButton label="New note" icon="filePlus" onClick={createNote} />}
+              {sidebarTab === "files" && <><ToolbarButton label="New folder" icon="folder" onClick={() => createFolder()} /><ToolbarButton label="New note" icon="filePlus" onClick={() => createNote()} /></>}
               <ToolbarButton label="Collapse sidebar" icon="panelLeftClose" onClick={() => { setLeftOpen(false); setMobilePanel(false); }} />
             </div>
           </div>
@@ -558,7 +695,7 @@ export default function App() {
             <div className="sidebar-content">
               <div className="vault-heading">
                 <div className="vault-heading-title"><Icon name="chevronDown" size={13} /><strong>PENTEST VAULT</strong></div>
-                <button type="button" className="subtle-button" title="New note" onClick={createNote}><Icon name="plus" size={15} /></button>
+                <div className="vault-heading-actions"><button type="button" className="subtle-button" title="New folder" onClick={() => createFolder()}><Icon name="folder" size={14} /></button><button type="button" className="subtle-button" title="New note" onClick={() => createNote()}><Icon name="plus" size={15} /></button></div>
               </div>
               <div className="file-tree">{folders.map((folder) => renderFolder(folder))}</div>
               <div className="sidebar-footer-label"><Icon name="lock" size={12} /> Private local workspace</div>
@@ -572,6 +709,7 @@ export default function App() {
                 <input ref={searchInputRef} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes and content…" />
                 {query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search"><Icon name="x" size={13} /></button>}
               </label>
+              {activeTag && <button type="button" className="active-tag-filter" onClick={() => setActiveTag(null)}><Icon name="tag" size={12} /> #{activeTag} <Icon name="x" size={12} /></button>}
               <div className="search-summary">{visibleNotes.length} matching {visibleNotes.length === 1 ? "note" : "notes"}</div>
               {visibleNotes.map((note) => (
                 <button className={`search-result ${note.id === selectedId ? "is-selected" : ""}`} type="button" key={note.id} onClick={() => openNote(note.id)}>
@@ -595,20 +733,24 @@ export default function App() {
             </div>
           )}
 
+          {sidebarTab === "tags" && (
+            <div className="sidebar-content tags-panel">
+              <div className="panel-section-heading">TAGS IN THIS VAULT</div>
+              {tags.map((tag) => <button className={activeTag === tag.tag ? "tag-list-row is-active" : "tag-list-row"} key={tag.tag} type="button" onClick={() => { setActiveTag(tag.tag); setSidebarTab("search"); setLeftOpen(true); }}><Icon name="hash" size={13} /><span>{tag.displayName}</span><small>{tag.noteCount}</small></button>)}
+              {tags.length === 0 && <div className="panel-empty">Add #tags in Markdown notes. They will be indexed automatically.</div>}
+            </div>
+          )}
+
           {sidebarTab === "graph" && (
             <div className="sidebar-content graph-panel">
               <div className="panel-section-heading">LOCAL KNOWLEDGE MAP</div>
               <div className="mini-graph">
                 <svg viewBox="0 0 220 190" aria-hidden="true">
-                  <path d="M110 93 53 36M110 93 173 34M110 93 51 151M110 93 174 151M53 36 173 34M51 151 174 151" />
+                  {graphLayout.edges.map((edge, index) => <path key={`${edge.source}-${edge.target}-${index}`} d={`M ${edge.sourceNode.x} ${edge.sourceNode.y} L ${edge.targetNode.x} ${edge.targetNode.y}`} />)}
                 </svg>
-                <button className="graph-node node-center" type="button" onClick={() => openNote(selectedId)}>{selectedNote?.title.replace(/\.md$/i, "") || "Current note"}</button>
-                <button className="graph-node node-one" type="button" onClick={() => openNote("scope")}>Scope</button>
-                <button className="graph-node node-two" type="button" onClick={() => openNote("recon")}>Recon</button>
-                <button className="graph-node node-three" type="button" onClick={() => openNote("web-security")}>Web</button>
-                <button className="graph-node node-four" type="button" onClick={() => openNote("report")}>Report</button>
+                {graphLayout.nodes.map((node) => <button key={node.id} className={`graph-node ${node.id === selectedId ? "node-center" : ""}`} type="button" style={{ left: `${(node.x / 220) * 100}%`, top: `${(node.y / 190) * 100}%`, transform: "translate(-50%, -50%)" }} onClick={() => openNote(node.id)} title={node.title}>{node.title.replace(/\.md$/i, "")}</button>)}
               </div>
-              <p className="graph-caption">A starter relationship preview. Full graph traversal and filtering are planned for the graph phase.</p>
+              <p className="graph-caption">{vaultGraph.nodes.length} notes · {vaultGraph.edges.length} resolved links. Select a node to open it.</p>
             </div>
           )}
         </aside>
@@ -729,10 +871,12 @@ export default function App() {
           {rightTab === "backlinks" && (
             <div className="right-panel-content">
               <div className="panel-section-heading">LINKED MENTIONS</div>
-              {notes.filter((note) => note.id !== selectedNote?.id && note.content.toLowerCase().includes((selectedNote?.title.replace(/\.md$/i, "") || "").toLowerCase())).map((note) => (
-                <button className="backlink-row" type="button" key={note.id} onClick={() => openNote(note.id)}><Icon name="link" size={13} /><span>{note.title}</span></button>
-              ))}
-              <div className="panel-empty">Backlink indexing will be expanded with the knowledge graph phase.</div>
+              <div className="link-group-title">BACKLINKS · {noteLinks.backlinks.length}</div>
+              {noteLinks.backlinks.map((link, index) => link.id && <button className="backlink-row" type="button" key={`${link.id}-${index}`} onClick={() => openNote(link.id!)}><Icon name="arrowUpRight" size={13} /><span>{link.title}</span><small>{link.occurrences > 1 ? `×${link.occurrences}` : ""}</small></button>)}
+              {noteLinks.backlinks.length === 0 && <div className="panel-empty">No notes link to this one yet.</div>}
+              <div className="link-group-title">OUTGOING LINKS · {noteLinks.outgoing.length}</div>
+              {noteLinks.outgoing.map((link, index) => link.id ? <button className="backlink-row" type="button" key={`${link.id}-${index}`} onClick={() => openNote(link.id!)}><Icon name="link" size={13} /><span>{link.title}</span></button> : <div className="unresolved-link" key={`${link.targetKey}-${index}`}><Icon name="link" size={13} /><span>{link.linkText}</span><small>Unresolved</small></div>)}
+              {noteLinks.outgoing.length === 0 && <div className="panel-empty">This note has no internal links.</div>}
             </div>
           )}
 
@@ -742,6 +886,9 @@ export default function App() {
               <div className="property-row"><span>Type</span><strong>Markdown</strong></div>
               <div className="property-row"><span>Folder</span><strong>{selectedNote.folderPath}</strong></div>
               <div className="property-row"><span>Words</span><strong>{countWords(selectedNote.content).toLocaleString()}</strong></div>
+              <div className="property-row"><span>Tags</span><strong>{selectedNoteTags.length ? selectedNoteTags.map((tag) => `#${tag}`).join(" ") : "None"}</strong></div>
+              <div className="property-row"><span>Outgoing links</span><strong>{noteLinks.outgoing.length}</strong></div>
+              <div className="property-row"><span>Backlinks</span><strong>{noteLinks.backlinks.length}</strong></div>
               <div className="property-row"><span>Updated</span><strong>{new Date(selectedNote.updatedAt).toLocaleDateString()}</strong></div>
               <button type="button" className="property-action" onClick={() => toggleBookmark(selectedNote.id)}>
                 <Icon name="star" size={13} /> {bookmarks.includes(selectedNote.id) ? "Remove bookmark" : "Add bookmark"}
@@ -808,9 +955,18 @@ export default function App() {
                 <div className="context-separator" />
                 <button type="button" role="menuitem" className="danger-item" onClick={() => deleteNote(contextMenu.noteId!)}><Icon name="trash" /> Delete note</button>
               </>
+            ) : contextMenu.folderPath ? (
+              <>
+                <button type="button" role="menuitem" onClick={() => { createNote(contextMenu.folderPath!); setContextMenu(null); }}><Icon name="filePlus" /> New note here</button>
+                <button type="button" role="menuitem" onClick={() => { createFolder(contextMenu.folderPath!); setContextMenu(null); }}><Icon name="folder" /> New subfolder</button>
+                <button type="button" role="menuitem" onClick={() => renameFolder(contextMenu.folderPath!)}><Icon name="edit" /> Rename folder</button>
+                <div className="context-separator" />
+                <button type="button" role="menuitem" className="danger-item" onClick={() => removeFolder(contextMenu.folderPath!)}><Icon name="trash" /> Delete empty folder</button>
+              </>
             ) : (
               <>
                 <button type="button" role="menuitem" onClick={() => { createNote(); setContextMenu(null); }}><Icon name="filePlus" /> New note</button>
+                <button type="button" role="menuitem" onClick={() => { createFolder(); setContextMenu(null); }}><Icon name="folder" /> New folder</button>
                 <button type="button" role="menuitem" onClick={openSettings}><Icon name="settings" /> Settings</button>
               </>
             )}
