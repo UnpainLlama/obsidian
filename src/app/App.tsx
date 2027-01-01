@@ -758,6 +758,7 @@ export default function App() {
     try {
       const restored = await restoreTrashNote(id);
       setNotes((current) => [...current.filter((note) => note.id !== restored.id), restored]);
+      syncedNotesRef.current.set(restored.id, { revision: restored.revision, signature: noteSignature(restored) });
       setTrashNotes((current) => current.filter((note) => note.id !== id));
       setSelectedId(restored.id);
       setOpenTabs((current) => current.includes(restored.id) ? current : [...current, restored.id]);
@@ -935,7 +936,7 @@ export default function App() {
                     <div className="bookmark-row" key={note.id}>
                       <Icon name="trash" size={13} />
                       <span><strong>{note.title}</strong><small>{note.folderPath} · {new Date(note.updatedAt).toLocaleString()}</small></span>
-                      <button type="button" className="subtle-button" onClick={() => void restoreFromTrash(note.id)} title="Restore note"><Icon name="undo2" size={13} /></button>
+                      <button type="button" className="subtle-button" onClick={() => void restoreFromTrash(note.id)} title="Restore note"><Icon name="refresh" size={13} /></button>
                     </div>
                   ))}
                   {trashNotes.length === 0 && <div className="panel-empty">Trash is empty.</div>}
