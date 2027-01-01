@@ -458,6 +458,8 @@ async function run() {
   const canvasCreate = await fetchWithTimeout(origin + "/api/pentest/canvases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map" }) });
   await expectStatus(canvasCreate, 201, "Create Canvas board");
   const canvas = (await canvasCreate.json()).canvas;
+  const invalidCanvasReference = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Invalid reference must not replace board", nodes: [{ id: "ci-node-invalid", nodeType: "note", referenceId: "missing-note-id", content: "Missing target" }], edges: [] }) });
+  await expectStatus(invalidCanvasReference, 400, "Reject missing Canvas reference");
   const canvasSave = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "CI assessment map", nodes: [{ id: "ci-node-a", nodeType: "text", content: "Entry point", x: 10, y: 20 }, { id: "ci-node-b", nodeType: "finding", referenceId: finding.id, content: "Observed finding", x: 300, y: 20 }], edges: [{ id: "ci-edge-a", fromNode: "ci-node-a", toNode: "ci-node-b", label: "leads to" }] }) });
   await expectStatus(canvasSave, 200, "Save Canvas nodes and edges");
   const canvasRead = await fetchWithTimeout(origin + "/api/pentest/canvases/" + canvas.id);
