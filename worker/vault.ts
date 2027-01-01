@@ -21,6 +21,9 @@ type BackupSpec = {
   nullable?: string[];
   numeric?: string[];
 };
+const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
+const MAX_IMPORT_BINDINGS = 4500;
+
 const backupSpecs: BackupSpec[] = [
   { key: "folders", table: "folders", columns: ["path","name","parent_path","created_at","updated_at"] },
   { key: "notes", table: "notes", columns: ["id","title","folder_path","content","revision","created_at","updated_at","deleted_at"], nullable: ["deleted_at"], numeric: ["revision"] },
@@ -31,6 +34,7 @@ const backupSpecs: BackupSpec[] = [
   { key: "findingAssets", table: "finding_assets", columns: ["finding_id","asset_id","created_at"] },
   { key: "observations", table: "observations", columns: ["id","engagement_id","asset_id","note_id","title","details","observation_type","status","observed_at","created_at","updated_at","deleted_at"], nullable: ["engagement_id","asset_id","note_id","observed_at","deleted_at"] },
   { key: "evidenceRecords", table: "evidence_records", columns: ["id","finding_id","note_id","title","description","evidence_type","captured_at","created_at","updated_at","deleted_at"], nullable: ["finding_id","note_id","captured_at","deleted_at"] },
+  { key: "attachments", table: "attachments", columns: ["id","evidence_id","original_filename","content_type","size_bytes","sha256","object_key","created_at","deleted_at"], nullable: ["deleted_at"], numeric: ["size_bytes"] },
   { key: "remediationActions", table: "remediation_actions", columns: ["id","finding_id","title","owner_label","due_date","status","verification_note","created_at","updated_at","deleted_at"], nullable: ["due_date","deleted_at"] },
   { key: "testCases", table: "test_cases", columns: ["id","name","category","objective","prerequisites","procedure","expected_result","safety_notes","created_at","updated_at","deleted_at"], nullable: ["deleted_at"] },
   { key: "testCaseRuns", table: "test_case_runs", columns: ["id","test_case_id","engagement_id","asset_id","status","notes","run_at","created_at"], nullable: ["engagement_id","asset_id"] },
@@ -54,28 +58,40 @@ vault.get("/export", async (context) => {
     exportedAt: new Date().toISOString(),
     productMode: "single-owner",
     evidenceBinaryFilesIncluded: false,
+    evidenceAttachmentMetadataIncluded: true,
     data,
   };
+  const serialized = JSON.stringify(backup);
+  if (new TextEncoder().encode(serialized).byteLength > MAX_BACKUP_BYTES) {
+    return context.json({ error: "BACKUP_TOO_LARGE", message: "Vault JSON backups are limited to 32 MiB. Back up R2 objects separately." }, 413);
+  }
   context.header("Cache-Control", "private, no-store");
   context.header("Content-Disposition", 'attachment; filename="pentest-vault-backup.json"');
-  return context.json(backup);
+  context.header("Content-Type", "application/json; charset=utf-8");
+  return context.body(serialized, 200);
 });
 
 vault.post("/import", async (context) => {
   const database = context.env.DB;
   if (!database) return context.json({ error: "DATABASE_NOT_CONFIGURED" }, 503);
+  const declaredLength = Number(context.req.header("content-length") ?? "0");
+  if (declaredLength > MAX_BACKUP_BYTES) return context.json({ error: "BACKUP_TOO_LARGE", message: "Vault JSON backups are limited to 32 MiB." }, 413);
+  const rawText = await context.req.text();
+  if (new TextEncoder().encode(rawText).byteLength > MAX_BACKUP_BYTES) {
+    return context.json({ error: "BACKUP_TOO_LARGE", message: "Vault JSON backups are limited to 32 MiB." }, 413);
+  }
   let raw: unknown;
-  try { raw = await context.req.json(); } catch { return context.json({ error: "INVALID_BACKUP", message: "Backup must be valid JSON." }, 400); }
+  try { raw = JSON.parse(rawText); } catch { return context.json({ error: "INVALID_BACKUP", message: "Backup must be valid JSON." }, 400); }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return context.json({ error: "INVALID_BACKUP" }, 400);
   const record = raw as Record<string, unknown>;
   const data = record.data;
   if (record.format !== "pentest-vault-backup" || record.schemaVersion !== 1 || !data || typeof data !== "object" || Array.isArray(data)) {
     return context.json({ error: "UNSUPPORTED_BACKUP", message: "Expected a Pentest Vault backup with schema version 1." }, 400);
   }
-  if (JSON.stringify(raw).length > 8_000_000) return context.json({ error: "BACKUP_TOO_LARGE", message: "Backup imports are limited to 8 MB per request." }, 413);
   const source = data as Record<string, unknown>;
   const normalized = new Map<string, Array<Record<string, unknown>>>();
   let totalRows = 0;
+  let totalBindings = 0;
   for (const spec of backupSpecs) {
     const value = source[spec.key] ?? [];
     if (!Array.isArray(value) || value.length > 5000) return context.json({ error: "INVALID_BACKUP_TABLE", message: "Backup table " + spec.key + " must be an array of at most 5,000 rows." }, 400);
@@ -94,37 +110,58 @@ vault.post("/import", async (context) => {
         }
       }
       rows.push(row);
+      totalBindings += spec.columns.length;
     }
     totalRows += rows.length;
     normalized.set(spec.key, rows);
   }
   if (totalRows > 5000) return context.json({ error: "BACKUP_TOO_MANY_ROWS", message: "A backup may contain at most 5,000 records per import." }, 413);
+  if (totalBindings > MAX_IMPORT_BINDINGS) return context.json({ error: "BACKUP_TOO_MANY_BINDINGS", message: "This backup exceeds the safe D1 binding budget for one atomic restore. Split it into smaller exports." }, 413);
 
   const imported: Record<string, number> = {};
   const skipped: Record<string, number> = {};
+  const statements: D1PreparedStatement[] = [];
+  const statementOwners: string[] = [];
   for (const spec of backupSpecs) {
     const rows = normalized.get(spec.key) ?? [];
     const placeholders = spec.columns.map(() => "?").join(", ");
     const statementSql = "INSERT INTO " + spec.table + " (" + spec.columns.join(", ") + ") VALUES (" + placeholders + ") ON CONFLICT DO NOTHING";
-    const statements: D1PreparedStatement[] = [];
+    imported[spec.key] = 0;
+    skipped[spec.key] = 0;
     for (const row of rows) {
       const values: SqlValue[] = spec.columns.map((column) => {
         const item = row[column];
         return item === undefined ? null : item as SqlValue;
       });
       statements.push(database.prepare(statementSql).bind(...values));
+      statementOwners.push(spec.key);
     }
-    let count = 0;
-    for (let offset = 0; offset < statements.length; offset += 60) {
-      const result = await database.batch(statements.slice(offset, offset + 60));
-      count += result.reduce((sum, item) => sum + item.meta.changes, 0);
-    }
-    imported[spec.key] = count;
-    skipped[spec.key] = rows.length - count;
   }
-  await rebuildVaultIndexes(database);
+
+  try {
+    if (statements.length > 0) {
+      const result = await database.batch(statements);
+      result.forEach((item, index) => {
+        const owner = statementOwners[index];
+        imported[owner] += item.meta.changes;
+        skipped[owner] += 1 - item.meta.changes;
+      });
+    }
+  } catch (error) {
+    console.error("Vault restore transaction rolled back", error);
+    return context.json({ error: "BACKUP_RESTORE_FAILED", message: "No records were imported. The restore transaction was rolled back; validate linked IDs and retry." }, 400);
+  }
+
+  let indexesRebuilt = true;
+  try {
+    await rebuildVaultIndexes(database);
+  } catch (error) {
+    indexesRebuilt = false;
+    console.error("Vault restore committed, but derived indexes need a reindex.", error);
+  }
   context.header("Cache-Control", "private, no-store");
-  return context.json({ ok: true, strategy: "additive-no-overwrite", imported, skipped, evidenceBinaryFilesRestored: 0 });
+  return context.json({ ok: true, strategy: "atomic-additive-no-overwrite", imported, skipped, indexesRebuilt,
+    evidenceAttachmentMetadataRestored: imported.attachments, evidenceBinaryFilesRestored: 0 });
 });
 
 vault.post("/reindex", async (context) => {
