@@ -382,6 +382,9 @@ async function run() {
   const testCase = (await testCaseCreate.json()).testCase;
   const testRun = await fetchWithTimeout(origin + "/api/pentest/test-cases/" + testCase.id + "/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engagementId: engagement.id, assetId: pentestAsset.id, status: "passed", notes: "CI smoke run." }) });
   await expectStatus(testRun, 201, "Record test-case run");
+  const runHistoryResponse = await fetchWithTimeout(origin + "/api/pentest/test-case-runs?engagementId=" + encodeURIComponent(engagement.id));
+  await expectStatus(runHistoryResponse, 200, "List test-case run history");
+  if (!(await runHistoryResponse.json()).runs.some((item) => item.testCaseId === testCase.id && item.status === "passed")) throw new Error("Test-case run history omitted the stored run.");
 
   const baseCreate = await fetchWithTimeout(origin + "/api/pentest/bases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "CI in-scope assets", resourceType: "assets", filters: { scopeStatus: "in_scope" } }) });
   await expectStatus(baseCreate, 201, "Create saved Bases view");
