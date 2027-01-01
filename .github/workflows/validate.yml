@@ -17,6 +17,15 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Publish resolved dependency lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: obsidian-package-lock
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Audit resolved dependencies
+        run: npm audit --audit-level=high
       - name: Apply local D1 migrations
         run: npm run db:migrate:local
       - name: Typecheck
