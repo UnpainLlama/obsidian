@@ -185,6 +185,22 @@ async function run() {
   }
   console.log("FTS search, tag index, backlinks and graph checks passed.");
 
+  // Force an over-budget rebuild (2000 distinct links) and verify the old
+  // indexes remain usable because a rejected rebuild must not clear them.
+  const oversizedIndexId = "ci-index-limit-" + randomUUID();
+  const oversizedIndexContent = Array.from({ length: 2000 }, (_, index) => `[[Missing-Target-${index}]]`).join("\\n");
+  const oversizedIndexCreate = await fetchWithTimeout(origin + "/api/notes", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: oversizedIndexId, title: "Index limit fixture.md", folderPath: "Research/Network", content: oversizedIndexContent }),
+  });
+  await expectStatus(oversizedIndexCreate, 201, "Create oversized index fixture");
+  const preservedIndexSearch = await fetchWithTimeout(origin + "/api/vault/search?q=lighthouse");
+  await expectStatus(preservedIndexSearch, 200, "Search indexes after rejected oversized rebuild");
+  if (!(await preservedIndexSearch.json()).results.some((result) => result.id === id)) throw new Error("A rejected oversized reindex deleted the previous search index.");
+  const oversizedIndexDelete = await fetchWithTimeout(origin + "/api/notes/" + oversizedIndexId, { method: "DELETE" });
+  await expectStatus(oversizedIndexDelete, 200, "Remove oversized index fixture");
+  console.log("Oversized index rebuild was rejected without destroying the previous index.");
+
   const moveResponse = await fetchWithTimeout(`${origin}/api/vault/folders`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
