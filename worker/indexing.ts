@@ -61,7 +61,10 @@ function extractLinks(content: string): ParsedLink[] {
 }
 
 function splitFolderPath(path: string): string[] {
-  return path.replaceAll("\\\\", "/").replace(/^\\/+|\\/+$/g, "").split("/").map((part) => part.trim());
+  let normalized = path.split(String.fromCharCode(92)).join("/");
+  while (normalized.startsWith("/")) normalized = normalized.slice(1);
+  while (normalized.endsWith("/")) normalized = normalized.slice(0, -1);
+  return normalized ? normalized.split("/").map((part) => part.trim()) : [];
 }
 
 export async function ensureFolderPath(database: D1Database, folderPath: string): Promise<void> {
